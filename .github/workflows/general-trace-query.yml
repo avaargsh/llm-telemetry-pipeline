@@ -124,6 +124,8 @@ jobs:
           RUNTIME_QUERY_LAB_TRACE_ID=9bf92f3577b34da6a3ce929d0e0e4736 \
             python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry-after.log"
           python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry.log"
+      - name: Two independent tenant trust domains and query isolation
+        run: bash scripts/trace-query-lab/tenant_lab.sh
       - name: Teardown isolated lab
         if: always()
         run: |

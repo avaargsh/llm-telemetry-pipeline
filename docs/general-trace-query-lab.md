@@ -58,3 +58,31 @@ graceful container replacement on the same disk only, not power-loss,
 disk-loss, HA, multi-tenant or production retention guarantees. All test
 data is removed during teardown. See upstream:
 https://github.com/jaegertracing/jaeger/blob/v2.23.0/cmd/jaeger/config-badger.yaml
+
+## Two tenant trust-domain lab
+
+The previous Badger fixture passed all 21 workflows at
+cd875a5d4c8933f4df0660fb1f5235a20663e235, including original trace readback
+after container replacement without replay and new trace writes.
+
+Do not use x-tenant or a span's tenant.id as an authentication credential.
+Jaeger's upstream security architecture explicitly distinguishes the
+tenant header from authorization. For the first isolation fixture, use
+two static trust domains: one authenticated Collector endpoint per tenant,
+a separate Docker network and Badger directory per tenant, plus a Jaeger
+HTTP query listener requiring that tenant's client CA. No shared backend
+or custom auth gateway. Query gRPC is loopback-only within each container.
+Ingest to Jaeger stays inside the respective isolated network; no direct
+ingress is published. Each scope uses a synthetic token and client cert.
+The test intentionally sends the same Trace ID to both stores with
+different spans and false tenant.id attributes. It verifies cross-token
+rejection, same-ID isolation, unique-trace invisibility across scopes,
+and mTLS denial for missing or other-scope query certificates even when
+x-tenant is spoofed. All fixture data and keys are removed.
+
+This is physical isolation for two static lab scopes, not scalable
+dynamic multi-tenant routing or enterprise OIDC/RBAC. A production design
+must integrate trusted tenant/project identities and an authenticated
+query gateway, prevent backend network bypass and review retention,
+redaction, certificate lifecycle, HA and image security. The lab does
+not authorize deployment or modify Ledger/Outbox or billing.
