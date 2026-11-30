@@ -1,13 +1,24 @@
 name: general-trace-backend-query-lab
 on:
   pull_request:
-    paths: ['deployments/trace-query-lab/**', 'scripts/trace-query-lab/**', '.github/workflows/general-trace-query.yml', 'docs/general-trace-query-lab.md']
+    paths:
+      - "deployments/trace-query-lab/**"
+      - "scripts/trace-query-lab/**"
+      - ".github/workflows/general-trace-query.yml"
+      - "docs/general-trace-query-lab.md"
   push:
     branches: [master]
-    paths: ['deployments/trace-query-lab/**', 'scripts/trace-query-lab/**', '.github/workflows/general-trace-query.yml', 'docs/general-trace-query-lab.md']
+    paths:
+      - "deployments/trace-query-lab/**"
+      - "scripts/trace-query-lab/**"
+      - ".github/workflows/general-trace-query.yml"
+      - "docs/general-trace-query-lab.md"
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   query-lab:
     runs-on: ubuntu-latest
@@ -20,12 +31,17 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          repository: avaargsh/agent-runtime
-          ref: 823594dd54d0e1787fd0a60699edc767236f388c
-          path: runtime-source
-          persist-credentials: false
+      - name: Verify exact tested HEAD
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Fetch pinned public Runtime source without repository credentials
+        run: |
+          set -euo pipefail
+          git init runtime-source
+          git -C runtime-source fetch --depth=1 https://github.com/avaargsh/agent-runtime.git "$RUNTIME_SHA"
+          git -C runtime-source checkout --detach FETCH_HEAD
+          test "$(git -C runtime-source rev-parse HEAD)" = "$RUNTIME_SHA"
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version: '1.26.11'
@@ -41,17 +57,17 @@ jobs:
             -addext subjectAltName=IP:127.0.0.1 -keyout "$lab/tls/key.pem" -out "$lab/tls/cert.pem"
           chmod 600 "$lab/tls/key.pem"
           docker network create trace-query-lab
-          docker pull cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
-          docker pull otel/opentelemetry-collector-contrib:0.120.0
-          docker image inspect --format '{{json .RepoDigests}}' cr.jaegertracing.io/jaegertracing/jaeger:2.23.0 otel/opentelemetry-collector-contrib:0.120.0
+          docker pull cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+          docker pull otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          docker image inspect --format '{{json .RepoDigests}}' cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
           docker run -d --name trace-query-jaeger --network trace-query-lab --network-alias jaeger \
             -e JAEGER_LISTEN_HOST=0.0.0.0 -p 127.0.0.1:16686:16686 \
-            --cap-drop ALL --security-opt no-new-privileges cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+            --cap-drop ALL --security-opt no-new-privileges cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
           docker run -d --name trace-query-collector --network trace-query-lab \
             -p 127.0.0.1:4317:4317 -p 127.0.0.1:13133:13133 \
             --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only \
             -v "$PWD/deployments/trace-query-lab/collector.yaml:/etc/otelcol-contrib/config.yaml:ro" \
-            -v "$lab/tls:/lab/tls:ro" otel/opentelemetry-collector-contrib:0.120.0 \
+            -v "$lab/tls:/lab/tls:ro" otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917 \
             --config=/etc/otelcol-contrib/config.yaml
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:13133/ >/dev/null && curl -fsS http://127.0.0.1:16686/api/v3/services >/dev/null; then exit 0; fi
