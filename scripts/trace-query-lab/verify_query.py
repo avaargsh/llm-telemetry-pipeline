@@ -49,8 +49,9 @@ def main():
     assert span["spanId"].lower() == accepted[2]
     assert span["traceId"].lower() == accepted[1]
     assert span["parentSpanId"].lower() == "00f067aa0ba902b7"
-    expected = {int(a): s for a, t, s in re.findall(r"query lab attempt=(\d+) trace=([0-9a-f]{32}) span=([0-9a-f]{16})", retry)
-                if t == trace_id}
+    identities = re.findall(r"query lab attempt=(\d+) trace=([0-9a-f]{32}) span=([0-9a-f]{16})", retry)
+    assert len(identities) == 2 and all(t == trace_id for _, t, _ in identities), "ambiguous retry identities"
+    expected = {int(a): s for a, _, s in identities}
     assert set(expected) == {1, 2} and len(set(expected.values())) == 2
     rows = fetch(trace_id, 2)
     assert len(rows) == 2, "unexpected retry span count"
