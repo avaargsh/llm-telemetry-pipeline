@@ -3,7 +3,6 @@ package ledger
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 )
 
@@ -49,21 +48,9 @@ func (s *ScopedUsageReader) CatalogUsageSnapshot(ctx context.Context, tenant, pr
 			if err != nil {
 				return nil, err
 			}
-			var payload PriceTariffPayloadRecord
-			err = tx.QueryRowContext(ctx, `
-SELECT price_version, price_fingerprint, payload_schema_version, currency, rates
-FROM public.usage_query_price_tariffs
-WHERE tenant_id=$1 AND project_id=$2 AND price_version=$3`,
-				tenant, project, period.PriceVersion).Scan(&payload.Version, &payload.Fingerprint,
-				&payload.SchemaVersion, &payload.Currency, &payload.RatesJSON)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, ErrPriceTariffPayloadNotFound
-			}
+			payload, err := queryCatalogPayload(ctx, tx, tenant, project, period.PriceVersion)
 			if err != nil {
 				return nil, err
-			}
-			if payload.SchemaVersion != 1 {
-				return nil, ErrPriceTariffPayloadNotFound
 			}
 			if payload.Version != period.PriceVersion || payload.Fingerprint != fingerprint || period.PriceFingerprint != fingerprint {
 				return nil, ErrPriceVersionMismatch
