@@ -35,6 +35,8 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Verify offline query evidence contracts
+        run: python3 -m unittest discover -s scripts/trace-query-lab -p 'test_verify_*.py' -v
       - name: Fetch pinned public Runtime source without repository credentials
         run: |
           set -euo pipefail
