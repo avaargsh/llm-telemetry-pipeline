@@ -17,7 +17,7 @@ durability or choose a second authoritative telemetry ledger.
 
 The isolated workflow verifies the Telemetry checkout HEAD, then fetches
 public Runtime source without repository credentials and verifies exact commit
-823594dd54d0e1787fd0a60699edc767236f388c, reuses its official exporter and
+187145dea79c94d78b65aaaf5f7f01c2f622e776, reuses its official exporter and
 admission test, and adds only a test harness to the temporary checkout.
 The harness runs the actual Runtime workflow in the Temporal SDK test
 environment with the real Activity interceptor and OTLP exporter. Query

@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      RUNTIME_SHA: 823594dd54d0e1787fd0a60699edc767236f388c
+      RUNTIME_SHA: 187145dea79c94d78b65aaaf5f7f01c2f622e776
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
