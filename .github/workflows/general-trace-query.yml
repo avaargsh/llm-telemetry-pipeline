@@ -60,9 +60,12 @@ jobs:
           docker pull cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
           docker pull otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
           docker image inspect --format '{{json .RepoDigests}}' cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          mkdir -p "$lab/data/keys" "$lab/data/values"
           docker run -d --name trace-query-jaeger --network trace-query-lab --network-alias jaeger \
-            -e JAEGER_LISTEN_HOST=0.0.0.0 -p 127.0.0.1:16686:16686 \
-            --cap-drop ALL --security-opt no-new-privileges cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+            --user "$(id -u):$(id -g)" -p 127.0.0.1:16686:16686 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/deployments/trace-query-lab/jaeger-badger.yaml:/lab/jaeger.yaml:ro" \
+            -v "$lab/data:/lab/data:rw" cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e --config=/lab/jaeger.yaml
           docker run -d --name trace-query-collector --network trace-query-lab \
             -p 127.0.0.1:4317:4317 -p 127.0.0.1:13133:13133 \
             --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only \
@@ -88,6 +91,39 @@ jobs:
           git diff --exit-code
       - name: Query exact trace and verify independent readback
         run: python3 scripts/trace-query-lab/verify_query.py "$RUNNER_TEMP/general-trace-lab/admission.log" "$RUNNER_TEMP/general-trace-lab/retry.log"
+      - name: Replace Jaeger container and read back without replay
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/general-trace-lab"
+          old_id="$(docker inspect --format '{{.Id}}' trace-query-jaeger)"
+          docker stop trace-query-jaeger
+          docker rm trace-query-jaeger
+          test -n "$(find "$lab/data" -type f -print -quit)"
+          docker run -d --name trace-query-jaeger --network trace-query-lab --network-alias jaeger \
+            --user "$(id -u):$(id -g)" -p 127.0.0.1:16686:16686 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/deployments/trace-query-lab/jaeger-badger.yaml:/lab/jaeger.yaml:ro" \
+            -v "$lab/data:/lab/data:rw" cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e --config=/lab/jaeger.yaml
+          new_id="$(docker inspect --format '{{.Id}}' trace-query-jaeger)"
+          test "$old_id" != "$new_id"
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:16686/api/v3/services >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:16686/api/v3/services >/dev/null
+          python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry.log"
+          echo "PASS original trace IDs after Jaeger container replacement without replay"
+      - name: Verify new trace writes after replacement
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/general-trace-lab"
+          cd runtime-source
+          RUNTIME_COLLECTOR_LAB_CA="$lab/tls/cert.pem" RUNTIME_QUERY_LAB_TRACE_ID=9bf92f3577b34da6a3ce929d0e0e4736 \
+            go test -race -count=1 -v -run '^TestTelemetryBackendRetryQueryLab$' ./internal/workflows | tee "$lab/retry-after.log"
+          cd ..
+          RUNTIME_QUERY_LAB_TRACE_ID=9bf92f3577b34da6a3ce929d0e0e4736 \
+            python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry-after.log"
+          python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry.log"
       - name: Teardown isolated lab
         if: always()
         run: |

@@ -22,7 +22,14 @@ import (
 )
 
 func TestTelemetryBackendRetryQueryLab(t *testing.T) {
-	const parent = "00-8bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	traceID := os.Getenv("RUNTIME_QUERY_LAB_TRACE_ID")
+	if traceID == "" {
+		traceID = "8bf92f3577b34da6a3ce929d0e0e4736"
+	}
+	if traceID != "8bf92f3577b34da6a3ce929d0e0e4736" && traceID != "9bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Fatal("unexpected lab trace ID")
+	}
+	parent := "00-" + traceID + "-00f067aa0ba902b7-01"
 	ca, err := os.ReadFile(os.Getenv("RUNTIME_COLLECTOR_LAB_CA"))
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +63,7 @@ func TestTelemetryBackendRetryQueryLab(t *testing.T) {
 	turn := sampleTurn()
 	env.RegisterActivityWithOptions(func(ctx context.Context, got decision.Turn) (decision.Result, error) {
 		sc := trace.SpanContextFromContext(ctx)
-		if got != turn || !sc.IsValid() || sc.TraceID().String() != "8bf92f3577b34da6a3ce929d0e0e4736" {
+		if got != turn || !sc.IsValid() || sc.TraceID().String() != traceID {
 			return decision.Result{}, errors.New("business or trace identity changed")
 		}
 		attempt := activity.GetInfo(ctx).Attempt

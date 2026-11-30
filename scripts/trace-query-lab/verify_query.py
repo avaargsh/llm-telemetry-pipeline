@@ -1,5 +1,6 @@
 """Independent readback through the stable Jaeger v3 trace query API."""
 import json
+import os
 import re
 import sys
 import time
@@ -33,6 +34,8 @@ def attrs(obj):
 
 
 def main():
+    trace_id = os.environ.get("RUNTIME_QUERY_LAB_TRACE_ID", "8bf92f3577b34da6a3ce929d0e0e4736")
+    assert trace_id in ("8bf92f3577b34da6a3ce929d0e0e4736", "9bf92f3577b34da6a3ce929d0e0e4736")
     admission, retry = (Path(p).read_text() for p in sys.argv[1:])
     accepted = re.search(r"lab span runtime\.collector\.lab\.accepted trace=([0-9a-f]{32}) span=([0-9a-f]{16})", admission)
     assert accepted, "missing accepted span identity"
@@ -47,9 +50,9 @@ def main():
     assert span["traceId"].lower() == accepted[1]
     assert span["parentSpanId"].lower() == "00f067aa0ba902b7"
     expected = {int(a): s for a, t, s in re.findall(r"query lab attempt=(\d+) trace=([0-9a-f]{32}) span=([0-9a-f]{16})", retry)
-                if t == "8bf92f3577b34da6a3ce929d0e0e4736"}
+                if t == trace_id}
     assert set(expected) == {1, 2} and len(set(expected.values())) == 2
-    rows = fetch("8bf92f3577b34da6a3ce929d0e0e4736", 2)
+    rows = fetch(trace_id, 2)
     assert len(rows) == 2, "unexpected retry span count"
     found = set()
     for resource, span in rows:
@@ -58,7 +61,7 @@ def main():
         attempt = int(a["runtime.temporal.activity.attempt"]["intValue"])
         assert attempt not in found and span["spanId"].lower() == expected[attempt]
         found.add(attempt)
-        assert span["traceId"].lower() == "8bf92f3577b34da6a3ce929d0e0e4736"
+        assert span["traceId"].lower() == trace_id
         assert span["parentSpanId"].lower() == "00f067aa0ba902b7"
         assert a["runtime.temporal.activity.name"]["stringValue"] == "InvokeDecision"
         assert not span.get("events")
