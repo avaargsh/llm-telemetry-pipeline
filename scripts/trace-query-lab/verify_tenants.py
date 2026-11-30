@@ -26,15 +26,28 @@ def context(client):
     return ctx
 
 
+def trace_spans(body):
+    def children(obj, key):
+        if not isinstance(obj, dict) or not isinstance(obj.get(key), list):
+            raise ValueError(f"malformed Jaeger v3 response: expected {key} array")
+        return obj[key]
+
+    result = body.get("result") if isinstance(body, dict) else None
+    spans = [span for resource in children(result, "resourceSpans")
+             for scope in children(resource, "scopeSpans")
+             for span in children(scope, "spans")]
+    if any(not isinstance(span, dict) for span in spans):
+        raise ValueError("malformed Jaeger v3 response: expected span object")
+    return spans
+
+
 def query(scope, client, tid, claimed):
     port = {"a": 17686, "b": 27686}[scope]
     req = urllib.request.Request(f"https://127.0.0.1:{port}/api/v3/traces/{tid}",
                                  headers={"x-tenant": claimed})
     try:
         with urllib.request.urlopen(req, context=context(client), timeout=3) as response:
-            body = json.load(response)
-            return [s for r in body.get("result", {}).get("resourceSpans", [])
-                    for sc in r.get("scopeSpans", []) for s in sc.get("spans", [])]
+            return trace_spans(json.load(response))
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return []
