@@ -24,7 +24,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      RUNTIME_SHA: 187145dea79c94d78b65aaaf5f7f01c2f622e776
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -40,6 +39,9 @@ jobs:
       - name: Fetch pinned public Runtime source without repository credentials
         run: |
           set -euo pipefail
+          RUNTIME_SHA="$(cat scripts/trace-query-lab/runtime-source.sha)"
+          [[ "$RUNTIME_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf 'RUNTIME_SHA=%s\n' "$RUNTIME_SHA" >> "$GITHUB_ENV"
           git init runtime-source
           git -C runtime-source fetch --depth=1 https://github.com/avaargsh/agent-runtime.git "$RUNTIME_SHA"
           git -C runtime-source checkout --detach FETCH_HEAD
@@ -127,7 +129,9 @@ jobs:
             python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry-after.log"
           python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry.log"
       - name: Two independent tenant trust domains and query isolation
-        run: bash scripts/trace-query-lab/tenant_lab.sh
+        env:
+          TRACE_LAB_RUNTIME_SOURCE: ${{ github.workspace }}/runtime-source
+        run: make trace-query-demo
       - name: Teardown isolated lab
         if: always()
         run: |

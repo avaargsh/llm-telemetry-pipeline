@@ -162,3 +162,9 @@ grafana-smoke:
 # Real disposable Kafka -> lag-exporter -> Prometheus -> Grafana dashboard acceptance.
 grafana-live-smoke:
 	bash scripts/m14-grafana-live-smoke.sh
+
+.PHONY: trace-query-demo
+
+# Disposable two-scope Compose demo, pinned Runtime source and mTLS readback.
+trace-query-demo:
+	bash scripts/trace-query-lab/tenant_lab.sh

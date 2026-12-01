@@ -16,7 +16,10 @@ assert set(ids) == {"a-shared", "b-shared", "a-only", "b-only", "denied-a", "den
 assert ids["a-shared"][0] == ids["b-shared"][0]
 assert ids["a-shared"][1] != ids["b-shared"][1]
 assert log.count("Runtime OTLP span export failed") == 2
-assert "fixture-tenant-" not in log and "scheme or token does not match" not in log
+tokens = [(lab / scope / "token").read_text().strip() for scope in ("a", "b")]
+assert len(set(tokens)) == 2 and all(re.fullmatch(r"[0-9a-f]{64}", token) for token in tokens)
+assert all(token not in log for token in tokens), "disposable credential leaked into client log"
+assert "scheme or token does not match" not in log
 
 
 def context(client):
