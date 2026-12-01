@@ -1,0 +1,55 @@
+// Compiled only in the source-pinned Runtime checkout.
+package tracecontext
+
+import (
+	"context"
+	"crypto/x509"
+	"os"
+	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+)
+
+func TestTelemetryTenantRoutingLab(t *testing.T) {
+	for _, tc := range []struct {
+		name, endpoint, credential, claimedTenant, traceID string
+	}{
+		{"a-shared", "127.0.0.1:14317", "tenant-a", "tenant-b", "a0f92f3577b34da6a3ce929d0e0e4736"},
+		{"b-shared", "127.0.0.1:24317", "tenant-b", "tenant-a", "a0f92f3577b34da6a3ce929d0e0e4736"},
+		{"a-only", "127.0.0.1:14317", "tenant-a", "tenant-b", "a1f92f3577b34da6a3ce929d0e0e4736"},
+		{"b-only", "127.0.0.1:24317", "tenant-b", "tenant-a", "b1f92f3577b34da6a3ce929d0e0e4736"},
+		{"denied-a", "127.0.0.1:14317", "tenant-b", "tenant-a", "a2f92f3577b34da6a3ce929d0e0e4736"},
+		{"denied-b", "127.0.0.1:24317", "tenant-a", "tenant-b", "b2f92f3577b34da6a3ce929d0e0e4736"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ca, err := os.ReadFile(os.Getenv("RUNTIME_TENANT_LAB_CA"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			roots := x509.NewCertPool()
+			if !roots.AppendCertsFromPEM(ca) {
+				t.Fatal("invalid fixture CA")
+			}
+			token := "fixture-" + tc.credential + "-0123456789abcdef0123456789"
+			tracer, shutdown, err := NewOTLPWorkerTracing(t.Context(), tc.endpoint, token, roots)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := propagation.TraceContext{}.Extract(t.Context(), propagation.MapCarrier{
+				"traceparent": "00-" + tc.traceID + "-00f067aa0ba902b7-01",
+			})
+			_, span := tracer.Start(parent, "tenant.lab."+tc.name, trace.WithAttributes(
+				attribute.String("tenant.id", tc.claimedTenant),
+			))
+			id := span.SpanContext()
+			span.End()
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			_ = shutdown(ctx)
+			t.Logf("tenant lab %s trace=%s span=%s", tc.name, id.TraceID(), id.SpanID())
+		})
+	}
+}

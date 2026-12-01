@@ -1,0 +1,32 @@
+# Disposable single-node persistence lab only.
+service:
+  extensions: [jaeger_storage, jaeger_query]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [jaeger_storage_exporter]
+extensions:
+  jaeger_storage:
+    backends:
+      lab:
+        badger:
+          directories:
+            keys: /lab/data/keys
+            values: /lab/data/values
+          ephemeral: false
+          consistency: true
+          ttl:
+            spans: 24h
+  jaeger_query:
+    storage:
+      traces: lab
+    http:
+      endpoint: 0.0.0.0:16686
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: lab
