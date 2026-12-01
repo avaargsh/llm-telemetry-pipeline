@@ -86,3 +86,25 @@ must integrate trusted tenant/project identities and an authenticated
 query gateway, prevent backend network bypass and review retention,
 redaction, certificate lifecycle, HA and image security. The lab does
 not authorize deployment or modify Ledger/Outbox or billing.
+
+## Local Compose entrypoint
+
+Run `make trace-query-demo` from the repository root. The same target is
+used by the existing general trace query CI for the dual-scope gate.
+It reads the single immutable Runtime source pin from
+`scripts/trace-query-lab/runtime-source.sha`, fetches public source into
+a private temporary directory (CI reuses a verified Git object via
+archive), and does not write to existing Runtime source. Each scope gets
+a distinct random 256-bit token, a separate client CA, a fresh Compose
+project/network and bind-mounted Badger directory. All published ports
+bind to loopback. No Jaeger ingestion port is published. The CLI checks
+the actual mTLS query and cross-credential denials, not Compose startup
+alone. A port conflict fails rather than selecting or removing another
+project. The EXIT trap removes only its own projects and files; if
+Compose teardown fails it retains the state and reports the project
+names for manual cleanup. Docker daemon administrators can inspect
+fixture environment variables and data; this is not host-level
+isolation. Generated credentials expire with the disposable lab and
+must not be reused in production. The original single-scope persistence
+gate is unchanged; this demo is not a durable service deployment or
+enterprise authorization integration.

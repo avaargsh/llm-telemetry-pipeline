@@ -33,7 +33,13 @@ func TestTelemetryTenantRoutingLab(t *testing.T) {
 			if !roots.AppendCertsFromPEM(ca) {
 				t.Fatal("invalid fixture CA")
 			}
-			token := "fixture-" + tc.credential + "-0123456789abcdef0123456789"
+			token := os.Getenv("RUNTIME_TENANT_LAB_TOKEN_A")
+			if tc.credential == "tenant-b" {
+				token = os.Getenv("RUNTIME_TENANT_LAB_TOKEN_B")
+			}
+			if len(token) != 64 || os.Getenv("RUNTIME_TENANT_LAB_TOKEN_A") == os.Getenv("RUNTIME_TENANT_LAB_TOKEN_B") {
+				t.Fatal("missing or non-distinct disposable credentials")
+			}
 			tracer, shutdown, err := NewOTLPWorkerTracing(t.Context(), tc.endpoint, token, roots)
 			if err != nil {
 				t.Fatal(err)
