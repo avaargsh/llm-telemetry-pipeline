@@ -274,6 +274,7 @@ func TestEnvoyCollectorProjectStoragePilot(t *testing.T) {
 		t.Fatalf("logical tenant unexpectedly has a trace: status=%d err=%v", status, err)
 	}
 	t.Log("PASS same-tenant cross-project Tempo readback: exact project identities and unmapped/forged selectors denied")
+	verifyLivePrivateQuery(t, p, project, "before-replacement")
 	// The ingest fixture has returned and its producers are gone. The human
 	// membership mutations above must not move or erase either stored trace.
 	p.replaceContainer(t)
@@ -283,6 +284,8 @@ func TestEnvoyCollectorProjectStoragePilot(t *testing.T) {
 		t.Fatalf("logical tenant unexpectedly has a trace after replacement: status=%d err=%v", status, err)
 	}
 	t.Log("PASS same-tenant project storage replacement: exact scoped readback without replay")
+	verifyLivePrivateQuery(t, p, project, "after-replacement")
+	t.Log("PASS live PostgreSQL + Tempo private query: project-exclusive trace, final authorization and retained storage")
 }
 
 func TestEnvoyCollectorTempoStoragePilot(t *testing.T) {
