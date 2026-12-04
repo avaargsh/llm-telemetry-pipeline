@@ -77,7 +77,7 @@ CREATE INDEX trace_principal_binding_lookup_idx
 CREATE TABLE public.trace_principal_binding_audit (
     event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     binding_id uuid NOT NULL
-        REFERENCES public.trace_principal_bindings(binding_id) ON DELETE RESTRICT,
+        REFERENCES public.trace_principal_bindings(binding_id) ON DELETE RESTRICT\n        DEFERRABLE INITIALLY DEFERRED,
     revision bigint NOT NULL CHECK (revision > 0),
     event_type text COLLATE "C" NOT NULL
         CHECK (event_type IN ('bound', 'revoked')),
