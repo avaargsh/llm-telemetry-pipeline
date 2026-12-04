@@ -1,5 +1,23 @@
 -- M15 pilot: revision-checked administrative commands and atomic audit evidence.
--- Apply after 011. Database ownership/migration access remains a trusted boundary.
+-- Apply after 011 using a controlled PostgreSQL superuser migration identity.
+-- Runtime application roles remain NOLOGIN/minimum-privilege; this requirement
+-- applies only to schema/role migration ownership and function owner transfer.
+DO $migration_preflight$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_roles
+        WHERE rolname = session_user
+          AND rolsuper
+    ) THEN
+        RAISE EXCEPTION
+            'migration 012 must be executed by a PostgreSQL superuser (session_user=%)',
+            session_user
+            USING ERRCODE = '42501';
+    END IF;
+END
+$migration_preflight$;
+
 BEGIN;
 
 DO $roles$
