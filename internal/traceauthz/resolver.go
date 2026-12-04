@@ -101,6 +101,17 @@ LIMIT 2`
 const checkReader = `
 SELECT current_user = session_user
    AND pg_catalog.pg_has_role(current_user, 'llm_telemetry_trace_authz_reader', 'USAGE')
+   AND NOT pg_catalog.pg_has_role(current_user, 'llm_telemetry_trace_authz_admin', 'MEMBER')
+   AND NOT pg_catalog.pg_has_role(current_user, 'llm_telemetry_trace_authz_mutator', 'MEMBER')
+   AND NOT pg_catalog.pg_has_role(current_user, 'llm_telemetry_trace_authz_auditor', 'MEMBER')
+   AND NOT EXISTS (
+       SELECT 1 FROM (VALUES
+           ('public.trace_admin_create_binding(text,text,text,text,text,text)'),
+           ('public.trace_admin_revoke_binding(bigint,text)'),
+           ('public.trace_admin_reassign_binding(bigint,text,text,text)')
+       ) AS forbidden_function(signature)
+       WHERE pg_catalog.has_function_privilege(current_user, signature, 'EXECUTE')
+   )
    AND EXISTS (
        SELECT 1 FROM pg_catalog.pg_roles
        WHERE rolname = current_user AND NOT
@@ -110,6 +121,7 @@ SELECT current_user = session_user
    AND NOT EXISTS (
        SELECT 1 FROM (VALUES
            ('public.trace_principal_bindings'),
+           ('public.trace_binding_audit'),
            ('public.usage_ledger'),
            ('public.event_outbox')
        ) AS forbidden(rel)
@@ -124,6 +136,8 @@ SELECT current_user = session_user
        'INSERT,UPDATE,REFERENCES')
    AND NOT pg_catalog.has_sequence_privilege(current_user,
        'public.trace_principal_bindings_revision_seq', 'USAGE,SELECT,UPDATE')
+   AND NOT pg_catalog.has_sequence_privilege(current_user,
+       'public.trace_binding_audit_event_id_seq', 'USAGE,SELECT,UPDATE')
 `
 
 func (r *Resolver) resolve(ctx context.Context, query string, args ...any) (Scope, error) {

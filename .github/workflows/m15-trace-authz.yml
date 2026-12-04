@@ -44,7 +44,7 @@ jobs:
       - run: go mod verify
       - name: Start existing PostgreSQL fixture and apply all migrations
         run: docker compose -f deployments/docker-compose.yml up -d postgres
-      - name: Provision disposable least-privilege login
+      - name: Provision disposable independent least-privilege logins
         run: |
           set -euo pipefail
           compose=(docker compose -f deployments/docker-compose.yml)
@@ -59,16 +59,24 @@ jobs:
           "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U telemetry -d telemetry <<'SQL'
           CREATE ROLE trace_authz_ci_reader LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-ci-only';
           GRANT llm_telemetry_trace_authz_reader TO trace_authz_ci_reader;
+          CREATE ROLE trace_authz_ci_operator LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-ci-only';
+          GRANT llm_telemetry_trace_authz_admin TO trace_authz_ci_operator;
+          CREATE ROLE trace_authz_ci_auditor LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-ci-only';
+          GRANT llm_telemetry_trace_authz_auditor TO trace_authz_ci_auditor;
           SQL
       - name: Unit and real PostgreSQL authorization regression under race detector
         env:
           TRACE_AUTHZ_TEST_ADMIN_DSN: postgres://telemetry:localdev-only@127.0.0.1:15432/telemetry?sslmode=disable
           TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_AUDITOR_DSN: postgres://trace_authz_ci_auditor:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
         run: |
           set -euo pipefail
           test -n "$TRACE_AUTHZ_TEST_ADMIN_DSN" && test -n "$TRACE_AUTHZ_TEST_READER_DSN"
+          test -n "$TRACE_AUTHZ_TEST_OPERATOR_DSN" && test -n "$TRACE_AUTHZ_TEST_AUDITOR_DSN"
           go test -race -count=1 -v ./internal/traceauthz | tee "$RUNNER_TEMP/trace-authz-test.log"
           grep -F 'PASS real PostgreSQL trace authorization: scope, revocation, permissions and fail-closed' "$RUNNER_TEMP/trace-authz-test.log"
+          grep -F 'PASS PostgreSQL trace administration: atomic audit, revision CAS, privilege boundaries' "$RUNNER_TEMP/trace-authz-test.log"
       - name: Stop disposable PostgreSQL fixture
         if: always()
         run: docker compose -f deployments/docker-compose.yml down -v
