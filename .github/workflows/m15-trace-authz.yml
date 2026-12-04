@@ -71,7 +71,7 @@ jobs:
           compose=(docker compose -f deployments/docker-compose.yml)
           identity="$("${compose[@]}" exec -T -e PGPASSWORD=disposable-migration-only postgres \
             psql -XAt -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry \
-            -c "SELECT session_user || chr(124) || rolsuper::text || chr(124) || rolcreaterole::text FROM pg_catalog.pg_roles WHERE rolname = session_user")"
+            -c "SELECT session_user || chr(124) || (CASE WHEN rolsuper THEN chr(116) ELSE chr(102) END) || chr(124) || (CASE WHEN rolcreaterole THEN chr(116) ELSE chr(102) END) FROM pg_catalog.pg_roles WHERE rolname = session_user")"
           test "$identity" = 'trace_authz_ci_migrator|f|t'
           if "${compose[@]}" exec -T -i -e PGPASSWORD=disposable-migration-only postgres \
             psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry \
