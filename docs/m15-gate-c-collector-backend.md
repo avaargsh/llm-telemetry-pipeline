@@ -1,6 +1,6 @@
 # M15 Gate C — authenticated Collector-to-Tempo tenant propagation
 
-**Status: design and acceptance contract only. Not implemented or accepted.**
+**Status: Gate C design plus a disposable Collector config candidate. Pinned-image config validation passed; live Collector→Tempo data-plane and query acceptance remain outstanding.**
 **Owner:** LLM Telemetry Pipeline (LTP). **Consumer:** ACP remains read-only.
 **Date:** 2026-12-04.
 
@@ -12,6 +12,7 @@ This document defines the next integration gate after the disposable Envoy JWT �
 - The current PR head `9938aefb2428daa41b21a81fa1c010b5d27fad9e` is a documentation/workflow-trigger follow-up. Its M15 workflow passed; the complete repository matrix was 22/23 successful with the sustained PostgreSQL HA workflow still running at the time of this note.
 - The tested upstream is a loopback echo. It does not prove OTLP payload forwarding, Collector metadata propagation, Tempo storage isolation, query-time authorization, or response minimization.
 - The existing `deployments/trace-query-lab` is a separate static two-scope Jaeger fixture. It uses separate Collector/Jaeger projects, static bearer tokens, separate stores and query client CAs. Preserve it as a static regression; do not describe it as dynamic tenant authorization.
+- Commit `b51f7c42a660714fd243ded0ac0a379dab6ce3a3` adds `deployments/trace-query-lab/collector-dynamic-tempo.yaml` and a hosted config-validation step. The exact pinned Collector image reports build version `0.120.1`; its component inventory contains `headers_setter` and `otlphttp`, and `otelcol-contrib validate` accepts the candidate configuration. This validates configuration/component availability only, not a live exporter request or Tempo storage.
 
 ## 2. Proposed trust flow
 
@@ -41,6 +42,8 @@ Important limitations:
 - The batch processor creates per-metadata batchers and consumes memory per distinct value. Set and test a small cardinality bound, expose the cardinality metric, and define behavior when the limit is exceeded.
 - Persistent queues and retry behavior must be tested on the exact Collector version. Confirm that client metadata survives batching, queue persistence/restart and retry; an auth-extension context is not interchangeable with client metadata.
 
+Candidate file: [collector-dynamic-tempo.yaml](../deployments/trace-query-lab/collector-dynamic-tempo.yaml). It configures both OTLP/gRPC and OTLP/HTTP receivers with metadata capture, bounded per-tenant batching, and an OTLP/HTTP Tempo exporter. The current fixture uses an internal plaintext Tempo endpoint only as a placeholder; it must be replaced with authenticated TLS/mTLS before any production consideration.
+
 References:
 - [Headers Setter Extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/headerssetterextension) — currently Alpha; `from_context` requires receiver `include_metadata` and batch `metadata_keys`.
 - [Batch processor metadata batching](https://go.opentelemetry.io/collector/processor/batchprocessor) — metadata cardinality creates per-value batchers and is bounded.
@@ -67,8 +70,8 @@ References:
 
 ### Gate C0 — pin and validate components
 
-- Resolve immutable Collector and Tempo image digests; record version, build-info, component inventory and license/provenance.
-- Validate a minimal Collector config containing both OTLP/HTTP and OTLP/gRPC receivers, `include_metadata`, bounded batch metadata and the candidate headers-setter exporter.
+- Resolve immutable Collector and Tempo image digests; record version, build-info, component inventory and license/provenance. The current Collector fixture image is pinned to `otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917` and reports build version `0.120.1`; this is not a production image approval.
+- Validate a minimal Collector config containing both OTLP/HTTP and OTLP/gRPC receivers, `include_metadata`, bounded batch metadata and the candidate headers-setter exporter. The candidate config passed `otelcol-contrib validate` and component checks on exact CI head `b51f7c42a660714fd243ded0ac0a379dab6ce3a3` (M15 run [47270313393](https://github.com/avaargsh/llm-telemetry-pipeline/actions/runs/47270313393)). No live data was exported to Tempo.
 - Validate Tempo multi-tenancy and explicitly disabled cross-tenant federation.
 - Confirm all listener, health, query and storage ports are private; only Envoy ingress is reachable by clients.
 
