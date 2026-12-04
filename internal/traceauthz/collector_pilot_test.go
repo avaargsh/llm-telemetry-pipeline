@@ -11,6 +11,8 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -274,6 +276,71 @@ type collectorPilotExport struct {
 	contentType string
 	bodyBytes   int
 	err         string
+}
+
+func appendProtoVarint(dst []byte, value uint64) []byte {
+	for value >= 0x80 {
+		dst = append(dst, byte(value)|0x80)
+		value >>= 7
+	}
+	return append(dst, byte(value))
+}
+
+func appendProtoBytes(dst []byte, field int, value []byte) []byte {
+	dst = appendProtoVarint(dst, uint64(field<<3|2))
+	dst = appendProtoVarint(dst, uint64(len(value)))
+	return append(dst, value...)
+}
+
+func appendProtoString(dst []byte, field int, value string) []byte {
+	return appendProtoBytes(dst, field, []byte(value))
+}
+
+func appendProtoUint(dst []byte, field int, value uint64) []byte {
+	dst = appendProtoVarint(dst, uint64(field<<3))
+	return appendProtoVarint(dst, value)
+}
+
+func appendProtoFixed64(dst []byte, field int, value uint64) []byte {
+	dst = appendProtoVarint(dst, uint64(field<<3|1))
+	var raw [8]byte
+	binary.LittleEndian.PutUint64(raw[:], value)
+	return append(dst, raw[:]...)
+}
+
+// collectorPilotGRPCRequest encodes the small OTLP ExportTraceServiceRequest
+// fixture directly from the published protobuf wire schema. This keeps the
+// integration test independent of an additional generated-client dependency.
+func collectorPilotGRPCRequest(spanIDHex, spanName string) []byte {
+	traceID, _ := hex.DecodeString("0123456789abcdef0123456789abcdef")
+	spanID, _ := hex.DecodeString(spanIDHex)
+
+	anyValue := appendProtoString(nil, 1, "Tenant-Forged")
+	attribute := appendProtoString(nil, 1, "tenant.id")
+	attribute = appendProtoBytes(attribute, 2, anyValue)
+	resource := appendProtoBytes(nil, 1, attribute)
+
+	scope := appendProtoString(nil, 1, "m15-gate-c")
+	span := appendProtoBytes(nil, 1, traceID)
+	span = appendProtoBytes(span, 2, spanID)
+	span = appendProtoString(span, 5, spanName)
+	span = appendProtoUint(span, 6, 1)
+	span = appendProtoFixed64(span, 7, 1700000000000000000)
+	span = appendProtoFixed64(span, 8, 1700000000000001000)
+
+	scopeSpans := appendProtoBytes(nil, 1, scope)
+	scopeSpans = appendProtoBytes(scopeSpans, 2, span)
+	resourceSpans := appendProtoBytes(nil, 1, resource)
+	resourceSpans = appendProtoBytes(resourceSpans, 2, scopeSpans)
+	return appendProtoBytes(nil, 1, resourceSpans)
+}
+
+func collectorPilotGRPCFrame(message []byte) []byte {
+	frame := make([]byte, 5+len(message))
+	frame[0] = 0 // uncompressed gRPC message
+	binary.BigEndian.PutUint32(frame[1:5], uint32(len(message)))
+	copy(frame[5:], message)
+	return frame
 }
 
 func TestEnvoyCollectorMetadataPilot(t *testing.T) {
