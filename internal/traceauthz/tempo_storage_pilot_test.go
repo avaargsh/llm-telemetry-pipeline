@@ -274,6 +274,15 @@ func TestEnvoyCollectorProjectStoragePilot(t *testing.T) {
 		t.Fatalf("logical tenant unexpectedly has a trace: status=%d err=%v", status, err)
 	}
 	t.Log("PASS same-tenant cross-project Tempo readback: exact project identities and unmapped/forged selectors denied")
+	// The ingest fixture has returned and its producers are gone. The human
+	// membership mutations above must not move or erase either stored trace.
+	p.replaceContainer(t)
+	p.verify(t, project)
+	status, _, err = p.query(project.tenant)
+	if err != nil || status != http.StatusNotFound {
+		t.Fatalf("logical tenant unexpectedly has a trace after replacement: status=%d err=%v", status, err)
+	}
+	t.Log("PASS same-tenant project storage replacement: exact scoped readback without replay")
 }
 
 func TestEnvoyCollectorTempoStoragePilot(t *testing.T) {
@@ -283,14 +292,18 @@ func TestEnvoyCollectorTempoStoragePilot(t *testing.T) {
 	runEnvoyCollectorMetadataPilot(t,p)
 	p.verify(t)
 	t.Log("PASS Tempo same-Trace-ID scoped readback: exact four span identities, missing/unknown/forged/federated tenant denials")
-	// At this point the Collector, Envoy and forwarding relay have all been
-	// torn down. No producer remains to replay the trace into a fresh process.
+	p.replaceContainer(t)
+	p.verify(t)
+	t.Log("PASS Tempo container replacement with retained local storage: scoped trace readback without replay")
+}
+
+func (p *tempoStoragePilot) replaceContainer(t *testing.T) {
+	t.Helper()
+	// Call only after the Collector, Envoy and relay have been torn down.
 	ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second)
 	defer cancel()
 	if out,err:=exec.CommandContext(ctx,"docker","stop","-t","30",p.name).CombinedOutput();err!=nil {t.Fatalf("Tempo stop failed: %s",out)}
 	if out,err:=exec.CommandContext(ctx,"docker","rm",p.name).CombinedOutput();err!=nil {t.Fatalf("Tempo removal failed: %s",out)}
 	p.client.CloseIdleConnections()
 	p.start(t)
-	p.verify(t)
-	t.Log("PASS Tempo container replacement with retained local storage: scoped trace readback without replay")
 }

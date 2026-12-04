@@ -428,7 +428,7 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot, proj
 	}
 
 	proxyCA, authzCA, ingressCA, collectorCA := newTestCA(t), newTestCA(t), newTestCA(t), newTestCA(t)
-	_, proxyCert, proxyKey := proxyCA.leaf(t, edgeDNS, 22, x509.ExtKeyUsageClientAuth)
+	proxyIdentity, proxyCert, proxyKey := proxyCA.leaf(t, edgeDNS, 22, x509.ExtKeyUsageClientAuth)
 	authzCert, _, _ := authzCA.leaf(t, "authz.example.test", 23, x509.ExtKeyUsageServerAuth)
 	_, ingressCert, ingressKey := ingressCA.leaf(t, "ingress.example.test", 24, x509.ExtKeyUsageServerAuth)
 	_, collectorCert, collectorKey := collectorCA.leaf(t, "collector.example.test", 25, x509.ExtKeyUsageServerAuth)
@@ -870,5 +870,84 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot, proj
 	if delivered.Load() != 2 {
 		t.Fatalf("forged scope attempts changed export count: %d", delivered.Load())
 	}
+	if project != nil {
+		verifyProjectHumanEdge(t, ctx, operator, edgeClient(t, authzCA.pool, "authz.example.test", proxyIdentity), authz.URL, unique, project, workloadA)
+	}
 	t.Log("PASS Envoy HTTP/2 OTLP/HTTP + gRPC -> mTLS Collector -> metadata-partitioned headers_setter scope export")
+}
+
+// verifyProjectHumanEdge exercises the private authenticated proxy boundary
+// against actual PostgreSQL membership state. The disposable proxy identity
+// supplies already-verified claims; this does not prove public human JWT auth.
+func verifyProjectHumanEdge(t *testing.T, ctx context.Context, operator *sql.DB, client *http.Client, endpoint, suffix string, project *projectRoutingPilot, workload string) {
+	t.Helper()
+	humanA, humanB := "human-a-"+suffix, "human-b-"+suffix
+	bind := func(subject, name string) int64 {
+		t.Helper()
+		var revision int64
+		if err := operator.QueryRowContext(ctx,
+			"SELECT public.trace_admin_create_binding($1,$2,'human',$3,$4,'membership_change')",
+			edgeIssuer, subject, project.tenant, name).Scan(&revision); err != nil {
+			t.Fatalf("human membership setup failed: %v", err)
+		}
+		return revision
+	}
+	revA, revB := bind(humanA, "Project-A"), bind(humanB, "Project-B")
+	check := func(name, subject, selected string, forged bool, want int, storage string, revision int64) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+				endpoint+"/v1/projects/"+selected+"/traces/"+tempoPilotTraceID, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set(verifiedIssuerHeader, edgeIssuer)
+			req.Header.Set(verifiedSubjectHeader, subject)
+			if forged {
+				req.Header.Set(storageScopeHeader, project.scopeB)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Fatalf("expected status %d, got %d", want, resp.StatusCode)
+			}
+			for _, h := range []string{tenantScopeHeader, projectScopeHeader, revisionScopeHeader, storageScopeHeader} {
+				if want != http.StatusOK && len(resp.Header.Values(h)) != 0 {
+					t.Fatal("denied human request leaked scope")
+				}
+				if want == http.StatusOK && len(resp.Header.Values(h)) != 1 {
+					t.Fatal("authorized human scope missing or duplicated")
+				}
+			}
+			if want == http.StatusOK && (resp.Header.Get(storageScopeHeader) != storage ||
+				resp.Header.Get(tenantScopeHeader) != project.tenant ||
+				resp.Header.Get(projectScopeHeader) != selected ||
+				resp.Header.Get(revisionScopeHeader) != strconv.FormatInt(revision, 10)) {
+				t.Fatal("human query resolved to a different storage identity or revision")
+			}
+		})
+	}
+	check("human-a-storage", humanA, "Project-A", false, 200, project.scopeA, revA)
+	check("human-b-storage", humanB, "Project-B", false, 200, project.scopeB, revB)
+	check("same-tenant-wrong-project", humanA, "Project-B", false, 403, "", 0)
+	check("workload-cannot-query", workload, "Project-A", false, 403, "", 0)
+	check("human-storage-header-spoof", humanA, "Project-A", true, 403, "", 0)
+	unmapped := "human-unmapped-"+suffix
+	bind(unmapped, "Project-Unmapped")
+	check("human-unmapped-project", unmapped, "Project-Unmapped", false, 403, "", 0)
+	var next int64
+	if err := operator.QueryRowContext(ctx, "SELECT public.trace_admin_reassign_binding($1,$2,$3,$4)", revA, project.tenant, "Project-B", "membership_change").Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	check("old-project-after-reassignment", humanA, "Project-A", false, 403, "", 0)
+	check("new-project-after-reassignment", humanA, "Project-B", false, 200, project.scopeB, next)
+	if _, err := operator.ExecContext(ctx, "SELECT public.trace_admin_revoke_binding($1,$2)", next, "decommission"); err != nil {
+		t.Fatal(err)
+	}
+	check("revoked-human", humanA, "Project-B", false, 403, "", 0)
+	check("unrelated-membership-retained", humanB, "Project-B", false, 200, project.scopeB, revB)
+	t.Log("PASS project human private mTLS authorization: shared storage identity, reassignment and revocation")
 }
