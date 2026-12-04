@@ -281,12 +281,12 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 		if err := operator.QueryRowContext(ctx,
 			"SELECT public.trace_admin_create_binding($1,$2,'workload',$3,$4,$5)",
 			edgeIssuer, subject, tenant, project, reason).Scan(&revision); err != nil {
-			t.Fatal("fixture registration failed")
+			t.Fatalf("fixture registration failed: %v", err)
 		}
 		return revision
 	}
-	revisionA := bind(workloadA, "Tenant-A", "Project-A", "Gate C tenant A registration")
-	revisionB := bind(workloadB, "Tenant-B", "Project-B", "Gate C tenant B registration")
+	revisionA := bind(workloadA, "Tenant-A", "Project-A", "registration")
+	revisionB := bind(workloadB, "Tenant-B", "Project-B", "registration")
 
 	proxyCA, authzCA, ingressCA, collectorCA := newTestCA(t), newTestCA(t), newTestCA(t), newTestCA(t)
 	_, proxyCert, proxyKey := proxyCA.leaf(t, edgeDNS, 22, x509.ExtKeyUsageClientAuth)
