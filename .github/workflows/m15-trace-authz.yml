@@ -142,7 +142,7 @@ jobs:
             echo 'dynamic Collector config contains an unsafe tenant fallback or payload-derived scope'
             exit 1
           fi
-      - name: Real Envoy HTTP/2 OTLP and Collector metadata partition pilot
+      - name: Real Envoy HTTP/2 OTLP/HTTP plus gRPC and Collector metadata partition pilot
         env:
           TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
           TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
@@ -152,7 +152,7 @@ jobs:
           test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
           test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
           go test -race -count=1 -v -run TestEnvoyCollectorMetadataPilot ./internal/traceauthz | tee "$RUNNER_TEMP/trace-collector-test.log"
-          grep -F 'PASS Envoy HTTP/2 OTLP -> mTLS Collector -> metadata-partitioned headers_setter scope export' "$RUNNER_TEMP/trace-collector-test.log"
+          grep -F 'PASS Envoy HTTP/2 OTLP/HTTP + gRPC -> mTLS Collector -> metadata-partitioned headers_setter scope export' "$RUNNER_TEMP/trace-collector-test.log"
       - name: Stop disposable PostgreSQL fixture
         if: always()
         run: docker compose -f deployments/docker-compose.yml down -v
