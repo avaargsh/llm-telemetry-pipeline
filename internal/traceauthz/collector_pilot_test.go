@@ -467,7 +467,7 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 			}
 		}
 	}
-	collectorPort, healthPort, edgePort := freePort(), freePort(), freePort()
+	collectorPort, collectorGRPCPort, healthPort, edgePort := freePort(), freePort(), freePort(), freePort()
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
 		t.Helper()
@@ -487,6 +487,7 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 
 	collectorConfig := strings.NewReplacer(
 		"@COLLECTOR@", collectorPort,
+		"@COLLECTOR_GRPC@", collectorGRPCPort,
 		"@HEALTH@", healthPort,
 		"@BACKEND@", port(backend.URL),
 	).Replace(collectorPilotConfig)
@@ -546,6 +547,16 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 		t.Fatal("direct Collector bypass without Envoy mTLS identity unexpectedly succeeded")
 	}
 
+	directGRPCReq, _ := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://127.0.0.1:"+collectorGRPCPort+"/opentelemetry.proto.collector.trace.v1.TraceService/Export",
+		bytes.NewReader(collectorPilotGRPCFrame(collectorPilotGRPCRequest("eeeeeeeeeeeeeeee", "direct-bypass"))))
+	directGRPCReq.Header.Set("Content-Type", "application/grpc")
+	directGRPCReq.Header.Set("Te", "trailers")
+	if directGRPCResp, directGRPCErr := directClient.Do(directGRPCReq); directGRPCErr == nil {
+		directGRPCResp.Body.Close()
+		t.Fatal("direct Collector gRPC bypass without Envoy mTLS identity unexpectedly succeeded")
+	}
+
 	signingKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal("generate disposable JWT key")
@@ -582,6 +593,7 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 		"@EDGE@", edgePort,
 		"@AUTHZ@", port(authz.URL),
 		"@COLLECTOR@", collectorPort,
+		"@COLLECTOR_GRPC@", collectorGRPCPort,
 	).Replace(envoyCollectorPilotConfig)
 	write("jwks.json", jwks)
 	write("envoy.yaml", []byte(envoyConfig))
@@ -661,10 +673,45 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 		return nil
 	}
 
-	sendErrors := make(chan error, 2)
-	go func() { sendErrors <- send(tokenA, "aaaaaaaaaaaaaaaa", "tenant-a-span") }()
-	go func() { sendErrors <- send(tokenB, "bbbbbbbbbbbbbbbb", "tenant-b-span") }()
-	for i := 0; i < 2; i++ {
+	sendGRPC := func(jwt, spanID, spanName string) error {
+		frame := collectorPilotGRPCFrame(collectorPilotGRPCRequest(spanID, spanName))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			edgeURL+"/opentelemetry.proto.collector.trace.v1.TraceService/Export",
+			bytes.NewReader(frame))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+jwt)
+		req.Header.Set("Content-Type", "application/grpc")
+		req.Header.Set("Te", "trailers")
+		req.Header.Set("Grpc-Timeout", "10S")
+		resp, err := ingressClient.Do(req)
+		if err != nil {
+			return fmt.Errorf("OTLP/gRPC request failed: %w", err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return fmt.Errorf("OTLP/gRPC response read failed: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 2 ||
+			!strings.HasPrefix(resp.Header.Get("Content-Type"), "application/grpc") {
+			return fmt.Errorf("expected HTTP/2 gRPC success, got status=%d proto=%s content-type=%q", resp.StatusCode, resp.Proto, resp.Header.Get("Content-Type"))
+		}
+		if len(body) < 5 || body[0] != 0 ||
+			int(binary.BigEndian.Uint32(body[1:5])) != len(body)-5 ||
+			resp.Trailer.Get("Grpc-Status") != "0" {
+			return fmt.Errorf("invalid OTLP/gRPC Export response frame or grpc-status trailer")
+		}
+		return nil
+	}
+
+	sendErrors := make(chan error, 4)
+	go func() { sendErrors <- send(tokenA, "aaaaaaaaaaaaaaaa", "tenant-a-http-span") }()
+	go func() { sendErrors <- send(tokenB, "bbbbbbbbbbbbbbbb", "tenant-b-http-span") }()
+	go func() { sendErrors <- sendGRPC(tokenA, "cccccccccccccccc", "tenant-a-grpc-span") }()
+	go func() { sendErrors <- sendGRPC(tokenB, "dddddddddddddddd", "tenant-b-grpc-span") }()
+	for i := 0; i < 4; i++ {
 		if err := <-sendErrors; err != nil {
 			t.Fatal(err)
 		}
@@ -738,5 +785,5 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 	if delivered.Load() != 2 {
 		t.Fatalf("forged scope attempts changed export count: %d", delivered.Load())
 	}
-	t.Log("PASS Envoy HTTP/2 OTLP -> mTLS Collector -> metadata-partitioned headers_setter scope export")
+	t.Log("PASS Envoy HTTP/2 OTLP/HTTP + gRPC -> mTLS Collector -> metadata-partitioned headers_setter scope export")
 }
