@@ -88,6 +88,7 @@ Rules:
 - One active workload binding per (issuer, subject, principal_class); multiple active human project memberships are allowed.
 - The query resolver requires an exact requested project match for a human membership. The ingest resolver requires exactly one active workload binding and rejects client scope selectors.
 - Binding writes are administrator-only. The runtime authorization identity is read-only and cannot insert/update/delete bindings, alter grants, or read billing/Outbox tables.
+- Migration 012's SECURITY DEFINER function-owner transfer is explicitly DBA-only: the migration preflight requires `session_user` to be a PostgreSQL superuser. Execute it only in the controlled, audited migration pipeline. Runtime Admin/Mutator/Reader/Auditor logins never receive superuser, CREATEROLE, role-admin or schema-owner privileges.
 - Record append-only binding change events with actor, reason, old/new revision and timestamp. No JWT, bearer token, prompt, completion or tool payload is stored.
 - Query the current binding on every request in the first release. Database/catalog outage is a denial, not a stale-cache allow. An already-authorized in-flight request may finish; document that as the revocation boundary.
 - Do not log raw sub values if they are PII. Audit records may use a keyed principal digest plus issuer ID, project, action, result, reason code and binding revision.
