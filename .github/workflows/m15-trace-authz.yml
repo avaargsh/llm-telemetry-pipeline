@@ -183,6 +183,8 @@ jobs:
           test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
           go test -race -count=1 -v -run '^TestEnvoyCollectorProjectStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-project-test.log"
           grep -F 'PASS same-tenant cross-project Tempo readback:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS project human private mTLS authorization:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS same-tenant project storage replacement:' "$RUNNER_TEMP/trace-project-test.log"
       - name: Stop disposable PostgreSQL fixture
         if: always()
         run: docker compose -f deployments/docker-compose.yml down -v
