@@ -9,12 +9,12 @@ Gate B proves that a JWT-authenticated workload receives catalog-derived scope f
 The test exercises this path:
 
 ```
-Workload OTLP/HTTP JSON over HTTP/2 + Bearer JWT
+Workload OTLP/HTTP JSON and OTLP/gRPC Export over HTTP/2 + Bearer JWT
   -> Envoy JWT authn (signature, issuer, audience, exp/nbf)
   -> private ext_authz over Envoy-to-check mTLS
   -> current PostgreSQL workload binding
   -> Envoy adds catalog-derived tenant/project/revision
-  -> mTLS Collector OTLP/HTTP receiver
+  -> mTLS Collector OTLP/HTTP and OTLP/gRPC receivers
   -> include_metadata: true
   -> batch processor partitions by tenant/project/revision metadata
   -> headers_setter from_context
@@ -26,11 +26,7 @@ Workload OTLP/HTTP JSON over HTTP/2 + Bearer JWT
 
 The pilot uses the existing immutable Collector Contrib v0.120.1 image digest from the trace-query lab. It uses the v0.120.1 `headers_setter` extension, which is **alpha**.
 
-The receiver is configured with:
-
-- HTTP OTLP receiver `include_metadata: true`.
-- TLS 1.3 and a client CA that trusts only the Envoy proxy certificate authority.
-- No direct public or host-published Collector port.
+Both OTLP/HTTP and OTLP/gRPC receivers are configured with `include_metadata: true`, TLS 1.3 and a client CA that trusts only the Envoy proxy certificate authority. Envoy uses an HTTP/1.1 mTLS upstream for OTLP/HTTP and an HTTP/2 mTLS upstream for OTLP/gRPC. Neither receiver is exposed through a public or host-published Collector port.
 
 The batch processor preserves the exact authorization metadata keys:
 
@@ -54,20 +50,20 @@ The exact-head M15 workflow runs a real containerized Collector and Envoy, not a
 
 - Two distinct workload JWTs resolve to two current PostgreSQL tenant/project bindings.
 - Both requests use the same Trace ID and contain the same deliberately forged `tenant.id` resource attribute. The resource attribute is not used as an authority source.
-- Both requests enter Envoy over HTTP/2; JWT authentication and ext_authz run before forwarding.
-- Envoy-to-Collector traffic is TLS 1.3 mTLS. The Collector requires the Envoy client certificate. The pilot tests HTTP/2 on the workload-to-Envoy leg; the Envoy-to-Collector OTLP/HTTP upstream is allowed to negotiate HTTP/1.1.
+- Two OTLP/HTTP requests and two OTLP/gRPC Export RPCs enter Envoy over HTTP/2; JWT authentication and ext_authz run before forwarding.
+- Envoy-to-Collector traffic is TLS 1.3 mTLS for both protocols. The Collector requires the Envoy client certificate. The OTLP/HTTP upstream may negotiate HTTP/1.1; the gRPC upstream is explicitly HTTP/2.
 - The Collector receives the authorization headers as request metadata and the batch processor partitions by all three scope keys.
 - The exporter emits two distinct requests. The echo backend must receive exactly one authoritative tenant/project/revision tuple per export.
 - The backend rejects missing/duplicate scope headers, empty payloads, wrong paths and any forwarded bearer token or verified identity header.
 - A client-supplied tenant scope header is denied by ext_authz before the Collector.
-- A direct request to the Collector without the Envoy client certificate fails at the TLS handshake.
+- Direct OTLP/HTTP and OTLP/gRPC requests to the Collector without the Envoy client certificate fail at the TLS handshake.
 
 The test does not query a real multi-tenant trace store. The echo backend proves metadata propagation and export partitioning only.
 
 ## Limitations and HOLD
 
 - The v0.120.1 headers setter extension is alpha; evaluate its stability and support before production adoption.
-- The test uses OTLP/HTTP JSON from the workload to exercise the actual HTTP/2 edge path. It does not claim gRPC ingress acceptance.
+- The test uses a minimal OTLP protobuf ExportTraceServiceRequest encoded from the published wire schema for the gRPC leg; it verifies HTTP/2 framing and the gRPC status response. It is a protocol-level integration fixture, not a generated SDK compatibility matrix.
 - Envoy-to-Collector uses a dedicated mTLS cluster, but the exporter-to-echo hop is plaintext on the disposable host network.
 - The echo backend is not Tempo, Mimir or another tenant-aware storage system. No query authorization, cross-tenant readback, retention, deletion or persistence is proven.
 - No remote enterprise IdP/JWKS rotation, production certificate custody, revocation propagation SLO, rate limiting, resource quotas, audit of every trace decision, production Collector deployment or independent security review is included.
