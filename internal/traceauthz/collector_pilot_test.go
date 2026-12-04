@@ -568,22 +568,6 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 		}
 	}
 
-	// A caller cannot choose or override the scope minted by ext_authz.
-	beforeSpoof := delivered.Load()
-	spoofReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, edgeURL+"/v1/traces",
-		bytes.NewReader(otlpBody("cccccccccccccccc", "forged-scope-span")))
-	spoofReq.Header.Set("Authorization", "Bearer "+tokenA)
-	spoofReq.Header.Set("Content-Type", "application/json")
-	spoofReq.Header.Set(tenantScopeHeader, "Tenant-B")
-	spoofResp, err := ingressClient.Do(spoofReq)
-	if err != nil {
-		t.Fatal("spoofed scope request failed at transport")
-	}
-	spoofResp.Body.Close()
-	if spoofResp.StatusCode != http.StatusForbidden || delivered.Load() != beforeSpoof {
-		t.Fatalf("client-selected scope was not rejected: status=%d", spoofResp.StatusCode)
-	}
-
 	seen := map[string]collectorPilotExport{}
 	timer := time.NewTimer(12 * time.Second)
 	defer timer.Stop()
@@ -613,6 +597,44 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 	}
 	if delivered.Load() != 2 {
 		t.Fatalf("expected exactly two authorized OTLP exports, got %d", delivered.Load())
+	}
+	// A caller cannot choose or override the scope minted by ext_authz.
+	// Run these denials after the two authorized exports have drained so the
+	// delivery counter cannot race a legitimate asynchronous batch flush.
+	for _, forged := range []struct {
+		header string
+		value  string
+	}{
+		{tenantScopeHeader, "Tenant-B"},
+		{projectScopeHeader, "Project-B"},
+		{revisionScopeHeader, "999"},
+		{"X-Scope-OrgID", "Tenant-B"},
+		{"X-Tenant", "Tenant-B"},
+	} {
+		beforeSpoof := delivered.Load()
+		spoofReq, err := http.NewRequestWithContext(ctx, http.MethodPost, edgeURL+"/v1/traces",
+			bytes.NewReader(otlpBody("cccccccccccccccc", "forged-scope-span")))
+		if err != nil {
+			t.Fatal("construct forged scope request")
+		}
+		spoofReq.Header.Set("Authorization", "Bearer "+tokenA)
+		spoofReq.Header.Set("Content-Type", "application/json")
+		spoofReq.Header.Set(forged.header, forged.value)
+		spoofResp, err := ingressClient.Do(spoofReq)
+		if err != nil {
+			t.Fatal("forged scope request failed at transport")
+		}
+		spoofResp.Body.Close()
+		if spoofResp.StatusCode != http.StatusForbidden {
+			t.Fatalf("client-selected scope header %s was not rejected: status=%d", forged.header, spoofResp.StatusCode)
+		}
+		if delivered.Load() != beforeSpoof {
+			t.Fatalf("forged scope header %s reached Collector exporter", forged.header)
+		}
+	}
+	time.Sleep(250 * time.Millisecond)
+	if delivered.Load() != 2 {
+		t.Fatalf("forged scope attempts changed export count: %d", delivered.Load())
 	}
 	t.Log("PASS Envoy HTTP/2 OTLP -> mTLS Collector -> metadata-partitioned headers_setter scope export")
 }
