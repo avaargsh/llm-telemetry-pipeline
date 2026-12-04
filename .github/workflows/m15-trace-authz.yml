@@ -167,10 +167,7 @@ jobs:
           export TRACE_AUTHZ_TEMPO_IMAGE
           printf 'Tempo lab image: %s\n' "$TRACE_AUTHZ_TEMPO_IMAGE"
           test -n "$TRACE_AUTHZ_ENVOY_IMAGE" && test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
-          go test -race -count=1 -v -run '^TestEnvoyCollectorTempoStoragePilot
-        if: always()
-        run: docker compose -f deployments/docker-compose.yml down -v
- ./internal/traceauthz | tee "$RUNNER_TEMP/trace-tempo-test.log"
+          go test -race -count=1 -v -run '^TestEnvoyCollectorTempoStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-tempo-test.log"
           grep -F 'PASS Tempo same-Trace-ID scoped readback:' "$RUNNER_TEMP/trace-tempo-test.log"
           grep -F 'PASS Tempo container replacement with retained local storage:' "$RUNNER_TEMP/trace-tempo-test.log"
       - name: Stop disposable PostgreSQL fixture
