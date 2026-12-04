@@ -66,6 +66,24 @@ References:
 - [Tempo cross-tenant query federation](https://grafana.com/docs/tempo/latest/operations/manage-advanced-systems/cross_tenant_query/) — pipe-separated tenant IDs enable federation; clients must not set this header.
 - [Tempo tenant ID constraints](https://grafana.com/docs/tempo/latest/configuration/tenant-ids/).
 
+## 2.4 Gate C1 live data-plane candidate
+
+The current C0 config validation is not live ingest evidence. A separate candidate now adds
+`internal/traceauthz/collector_pilot_test.go` and
+[the Gate C1 acceptance notes](m15-gate-c-collector-metadata.md).
+
+The candidate starts the pinned Envoy and Collector containers, sends two HTTP/2 OTLP/JSON
+requests with distinct JWT workload identities through Envoy, resolves both scopes from
+PostgreSQL, and forwards them over mTLS to the Collector. The Collector receiver captures
+request metadata, the batch processor partitions by tenant/project/revision, and the
+v0.120.1 alpha headers setter adds the catalog-derived scope to an OTLP/HTTP exporter.
+A disposable echo backend verifies separate tenant-scoped export requests, rejects
+credential leakage and missing/duplicate scope headers, and a direct Collector request
+without the Envoy client certificate must fail at TLS.
+
+This is still a candidate until exact-head CI passes. The echo backend is not Tempo and
+does not prove persistent storage, query authorization or cross-tenant readback.
+
 ## 3. Required implementation sequence
 
 ### Gate C0 — pin and validate components
