@@ -6,11 +6,16 @@ These are internal implementation slices, not Gate A acceptance or a public serv
 
 ## Boundary and behavior
 
-- Migrations 011–012 add an **independent trace catalog**, an active-only view and a
-  dedicated NOLOGIN capability roles. The migrations create no login credentials.
-  A reviewed migration owner applies both migrations after 010 and provisions
-  separate logins with only their intended inherited capabilities. Never reuse the ledger,
-  outbox, observation worker, database owner or superuser identity.
+- Migrations 011–012 add an **independent trace catalog**, an active-only view and
+  dedicated NOLOGIN capability roles. The migrations create no application login
+  credentials. Migration 012 has an explicit preflight and must be executed by a
+  controlled PostgreSQL **session superuser**: its SECURITY DEFINER function-owner
+  transfer is a DBA/schema-ownership operation, not an application permission.
+  Run it through the reviewed migration pipeline; do not give the Mutator, Admin,
+  Reader or Auditor runtime logins superuser, CREATEROLE, role-admin or schema
+  ownership privileges. Provision separate runtime logins with only their intended
+  inherited capabilities. Never reuse the ledger, Outbox, observation worker,
+  application login or an interactive human operator identity for runtime access.
 - The internal Go resolver accepts only a principal already verified by a
   trusted edge. It does not verify JWTs. Two explicit methods distinguish the
   workload route (no scope selector) from the human route (exact project selector).
@@ -48,8 +53,10 @@ These are internal implementation slices, not Gate A acceptance or a public serv
 ## Evidence
 
 The m15-trace-authz-postgres workflow uses the existing disposable Compose
-PostgreSQL 17 fixture, applies the full migration chain and creates separate
-reader, operator and auditor fixture logins. It runs both input validation and
+PostgreSQL 17 fixture and applies the full migration chain as its controlled
+bootstrap superuser. It also creates a non-superuser CREATEROLE-only migration
+login and verifies migration 012 rejects that login before any DDL. It then
+creates separate reader, operator and auditor fixture logins. It runs both input validation and
 live database regressions under
 the Go race detector. Both explicit PASS markers are required; a skipped integration
 test cannot satisfy the workflow. Fixture credentials are local to the ephemeral
@@ -71,9 +78,11 @@ committed revocation, reassignment, cancellation and query/pool failure. The adm
 - Bind principal parsing and route class to a verified Envoy-only transport;
   reject missing/duplicate/oversized claim headers. No public HTTP endpoint or
   caller-supplied trusted-claims interface exists in this slice.
-- Obtain exact-head PostgreSQL CI evidence and review migration compatibility,
-  permission/role graph and concurrency. Then proceed to Gate B with a pinned
-  Envoy version and real JWT/negative tests.
+- Retain the superuser-only migration precondition as an explicit deployment
+  control; migration execution must be isolated to the DBA pipeline and audited.
+- Obtain exact-head PostgreSQL CI evidence and independent review of migration
+  compatibility, permission/role graph and concurrency. Then proceed to Gate B
+  with a pinned Envoy version and real JWT/negative tests.
 
 No Collector, trace backend, public listener, ACP customer data, billing ledger,
 Runtime permissions, or production deployment is changed.
