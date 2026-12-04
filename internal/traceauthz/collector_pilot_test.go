@@ -344,17 +344,23 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 		}
 		return u.Port()
 	}
+	usedPorts := make(map[string]struct{})
 	freePort := func() string {
 		t.Helper()
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal("allocate fixture port")
+		for {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal("allocate fixture port")
+			}
+			p := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+			if err := l.Close(); err != nil {
+				t.Fatal("release fixture port")
+			}
+			if _, exists := usedPorts[p]; !exists {
+				usedPorts[p] = struct{}{}
+				return p
+			}
 		}
-		p := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
-		if err := l.Close(); err != nil {
-			t.Fatal("release fixture port")
-		}
-		return p
 	}
 	collectorPort, healthPort, edgePort := freePort(), freePort(), freePort()
 	dir := t.TempDir()
@@ -383,7 +389,7 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 
 	collectorName := "m15-collector-" + unique
 	collectorArgs := []string{
-		"run", "--rm", "-d", "--name", collectorName, "--pull", "never",
+		"run", "-d", "--name", collectorName, "--pull", "never",
 		"--network", "host", "--user", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
 		"-v", dir + ":/fixture:ro", collectorImage, "--config=/fixture/collector.yaml",
