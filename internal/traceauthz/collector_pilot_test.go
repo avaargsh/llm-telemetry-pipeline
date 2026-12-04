@@ -718,7 +718,13 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot, proj
 
 	otlpBody := func(spanID, spanName string) []byte {
 		start := time.Now().Add(-time.Second).UnixNano()
-		return []byte(fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"tenant.id","value":{"stringValue":"Tenant-Forged"}}]},"scopeSpans":[{"scope":{"name":"m15-gate-c"},"spans":[{"traceId":"0123456789abcdef0123456789abcdef","spanId":"%s","name":"%s","kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d"}]}]}]}`, spanID, spanName, start, start+1000))
+		extra := ""
+		if project != nil && spanName == "tenant-a-http-span" {
+			// A project-exclusive trace distinguishes routing even when the
+			// shared Trace ID has equal span counts in both projects.
+			extra = fmt.Sprintf(`,{"traceId":"%s","spanId":"eeeeeeeeeeeeeeee","name":"private-project-canary","kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d"}`, projectExclusiveTraceID, start, start+1000)
+		}
+		return []byte(fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"tenant.id","value":{"stringValue":"Tenant-Forged"}}]},"scopeSpans":[{"scope":{"name":"m15-gate-c"},"spans":[{"traceId":"0123456789abcdef0123456789abcdef","spanId":"%s","name":"%s","kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d"}%s]}]}]}`, spanID, spanName, start, start+1000, extra))
 	}
 	tokenA, tokenB := token(workloadA), token(workloadB)
 	send := func(jwt, spanID, spanName string) error {
