@@ -69,21 +69,21 @@ jobs:
         run: |
           set -euo pipefail
           compose=(docker compose -f deployments/docker-compose.yml)
-          identity="$("${compose[@]}" exec -T postgres sh -c \
-            'PGPASSWORD=disposable-migration-only psql -XAt -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry -c "SELECT session_user || chr(124) || rolsuper::text || chr(124) || rolcreaterole::text FROM pg_catalog.pg_roles WHERE rolname = session_user"')"
-          test "$identity" = 'trace_authz_ci_migrator|false|true' || { echo 'unexpected fixture login or privilege attributes'; exit 1; }
-          set +e
-          "${compose[@]}" exec -T -i postgres sh -c \
-            "PGPASSWORD='disposable-migration-only' psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry" \
+          identity="$("${compose[@]}" exec -T -e PGPASSWORD=disposable-migration-only postgres \
+            psql -XAt -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry \
+            -c "SELECT session_user || chr(124) || rolsuper::text || chr(124) || rolcreaterole::text FROM pg_catalog.pg_roles WHERE rolname = session_user")"
+          test "$identity" = 'trace_authz_ci_migrator|f|t'
+          if "${compose[@]}" exec -T -i -e PGPASSWORD=disposable-migration-only postgres \
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry \
             < migrations/postgres/012_trace_binding_admin_audit.sql \
-            > "$RUNNER_TEMP/m15-migration-guard.log" 2>&1
-          status=$?
-          set -e
-          if [ "$status" -eq 0 ]; then
+            > "$RUNNER_TEMP/m15-migration-guard.log" 2>&1; then
             echo 'non-superuser migration unexpectedly succeeded'
             exit 1
           fi
-          grep -F 'migration 012 must be executed by a PostgreSQL superuser' "$RUNNER_TEMP/m15-migration-guard.log"
+          if ! grep -F 'migration 012 must be executed by a PostgreSQL superuser' "$RUNNER_TEMP/m15-migration-guard.log"; then
+            cat "$RUNNER_TEMP/m15-migration-guard.log"
+            exit 1
+          fi
       - name: Unit and real PostgreSQL authorization regression under race detector
         env:
           TRACE_AUTHZ_TEST_ADMIN_DSN: postgres://telemetry:localdev-only@127.0.0.1:15432/telemetry?sslmode=disable
