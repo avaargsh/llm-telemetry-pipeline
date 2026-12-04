@@ -132,7 +132,7 @@ func edgeClient(t *testing.T, serverRoots *x509.CertPool, serverDNS string, clie
 	t.Helper()
 	tr := &http.Transport{TLSClientConfig: &tls.Config{
 		MinVersion: tls.VersionTLS13, RootCAs: serverRoots, ServerName: serverDNS, Certificates: clientCert,
-	}}
+	}, ForceAttemptHTTP2: true}
 	t.Cleanup(tr.CloseIdleConnections)
 	return &http.Client{Transport: tr, Timeout: 8 * time.Second}
 }
@@ -195,8 +195,8 @@ func TestEdgeCheckMTLSAndClaimBoundary(t *testing.T) {
 		})
 	}
 	check("workload", "POST", "/v1/traces", "workload", good, nil, 200, "42", false, true)
-check("grpc-trace-export", "POST", "/opentelemetry.proto.collector.trace.v1.TraceService/Export", "workload", good, nil, 200, "42", false, true)
-check("grpc-unknown-method", "POST", "/opentelemetry.proto.collector.trace.v1.TraceService/Other", "workload", good, nil, 403, "", false, false)
+	check("grpc-trace-export", "POST", "/opentelemetry.proto.collector.trace.v1.TraceService/Export", "workload", good, nil, 200, "42", false, true)
+	check("grpc-unknown-method", "POST", "/opentelemetry.proto.collector.trace.v1.TraceService/Other", "workload", good, nil, 403, "", false, false)
 	check("human", "GET", queryA, "human", good, nil, 200, "43", false, true)
 	check("no-cert", "POST", "/v1/traces", "workload", edgeClient(t, serverCA.pool, "authz.example.test"), nil, 0, "", true, false)
 	check("wrong-ca", "POST", "/v1/traces", "workload", edgeClient(t, serverCA.pool, "authz.example.test", untrusted), nil, 0, "", true, false)

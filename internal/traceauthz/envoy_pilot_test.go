@@ -40,6 +40,7 @@ static_resources:
           "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
           common_tls_context:
             tls_params: {tls_minimum_protocol_version: TLSv1_3, tls_maximum_protocol_version: TLSv1_3}
+            alpn_protocols: ["h2", "http/1.1"]
             tls_certificates:
             - certificate_chain: {filename: /fixture/ingress.crt}
               private_key: {filename: /fixture/ingress.key}
@@ -217,10 +218,10 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 		checks.Add(1)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, r)
-		fmt.Printf("pilot check status=%d peer=%t content_length=%d transfer=%d issuer_count=%d subject_count=%d auth_count=%d workload_path=%t query_path=%t method_get=%t method_post=%t\n",
+		fmt.Printf("pilot check status=%d peer=%t content_length=%d transfer=%d issuer_count=%d subject_count=%d auth_count=%d workload_path=%t grpc_path=%t query_path=%t method_get=%t method_post=%t\n",
 			rec.Code, handler.authenticatedPeer(r), r.ContentLength, len(r.TransferEncoding),
 			len(r.Header.Values(verifiedIssuerHeader)), len(r.Header.Values(verifiedSubjectHeader)),
-			len(r.Header.Values("Authorization")), r.RequestURI == "/v1/traces", traceQueryPath.MatchString(r.RequestURI),
+			len(r.Header.Values("Authorization")), r.RequestURI == "/v1/traces", r.RequestURI == traceGRPCExportPath, traceQueryPath.MatchString(r.RequestURI),
 			r.Method == http.MethodGet, r.Method == http.MethodPost)
 		for name, values := range rec.Header() {
 			for _, value := range values {
@@ -375,11 +376,18 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 			if jwt != "" {
 				req.Header.Set("Authorization", "Bearer "+jwt)
 			}
+			if name == "grpc-workload" {
+				req.Header.Set("Content-Type", "application/grpc")
+				req.Header.Set("TE", "trailers")
+			}
 			resp, err := client.Do(req)
 			if err != nil {
 				t.Fatal("Envoy request failed")
 			}
 			defer resp.Body.Close()
+			if name == "grpc-workload" && resp.ProtoMajor != 2 {
+				t.Fatalf("expected HTTP/2 for OTLP/gRPC route, got HTTP/%d", resp.ProtoMajor)
+			}
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			if err != nil {
 				t.Fatal("fixture response failed")
@@ -398,6 +406,10 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 	scopeA := fmt.Sprintf("Tenant-A/Project-A/%d", workRev)
 	scopeB := fmt.Sprintf("Tenant-B/Project-B/%d", humanRev)
 	check("workload", "POST", "/v1/traces", workToken, scopeA, nil)
+	// Route/authz smoke only; Gate C must send a real protobuf Export RPC to Collector.
+	check("grpc-workload", "POST", traceGRPCExportPath, workToken, scopeA, nil)
+	check("grpc-wrong-audience", "POST", traceGRPCExportPath, humanToken, "", nil)
+	check("grpc-unknown-method", "POST", "/opentelemetry.proto.collector.trace.v1.TraceService/Other", workToken, "", nil)
 	check("human", "GET", queryB, humanToken, scopeB, nil)
 	check("missing-token", "POST", "/v1/traces", "", "", http.Header{verifiedIssuerHeader: {edgeIssuer}, verifiedSubjectHeader: {workload}})
 	check("overwrite-spoof", "POST", "/v1/traces", workToken, scopeA, http.Header{verifiedIssuerHeader: {"https://forged.example.test"}, verifiedSubjectHeader: {human, workload}})
