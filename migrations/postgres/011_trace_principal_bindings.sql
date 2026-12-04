@@ -193,6 +193,8 @@ WHERE state = 'active';
 REVOKE ALL ON public.trace_principal_bindings,
               public.trace_principal_binding_audit
 FROM PUBLIC, llm_telemetry_trace_authz_reader;
+REVOKE ALL ON SEQUENCE public.trace_principal_binding_audit_event_id_seq
+FROM PUBLIC, llm_telemetry_trace_authz_reader;
 REVOKE ALL ON public.trace_principal_bindings_active
 FROM PUBLIC, llm_telemetry_trace_authz_reader;
 REVOKE ALL ON FUNCTION public.reject_trace_principal_history_mutation()
