@@ -39,7 +39,7 @@ static_resources:
         typed_config:
           "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
           common_tls_context:
-            tls_params: {tls_minimum_protocol_version: TLSv1_3}
+            tls_params: {tls_minimum_protocol_version: TLSv1_3, tls_maximum_protocol_version: TLSv1_3}
             tls_certificates:
             - certificate_chain: {filename: /fixture/ingress.crt}
               private_key: {filename: /fixture/ingress.key}
@@ -137,7 +137,7 @@ static_resources:
         "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
         sni: authz.example.test
         common_tls_context:
-          tls_params: {tls_minimum_protocol_version: TLSv1_3}
+          tls_params: {tls_minimum_protocol_version: TLSv1_3, tls_maximum_protocol_version: TLSv1_3}
           tls_certificates:
           - certificate_chain: {filename: /fixture/proxy.crt}
             private_key: {filename: /fixture/proxy.key}
@@ -421,5 +421,8 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 	check("catalog-outage", "GET", queryB, humanToken, "", nil)
 	if !t.Failed() {
 		t.Log("PASS real Envoy JWT + mTLS + PostgreSQL scope and fail-closed pilot")
+	} else {
+		// Allow the fixture access logger to flush before removing the container.
+		time.Sleep(1500 * time.Millisecond)
 	}
 }
