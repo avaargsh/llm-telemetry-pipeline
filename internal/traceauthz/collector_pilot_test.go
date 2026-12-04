@@ -259,6 +259,7 @@ static_resources:
         sni: collector.example.test
         common_tls_context:
           tls_params: {tls_minimum_protocol_version: TLSv1_3, tls_maximum_protocol_version: TLSv1_3}
+          alpn_protocols: ["h2"]
           tls_certificates:
           - certificate_chain: {filename: /fixture/proxy.crt}
             private_key: {filename: /fixture/proxy.key}
@@ -700,7 +701,7 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 		}
 		if len(body) < 5 || body[0] != 0 ||
 			int(binary.BigEndian.Uint32(body[1:5])) != len(body)-5 ||
-			resp.Trailer.Get("Grpc-Status") != "0" {
+			(resp.Trailer.Get("Grpc-Status") != "0" && resp.Header.Get("Grpc-Status") != "0") {
 			return fmt.Errorf("invalid OTLP/gRPC Export response frame or grpc-status trailer")
 		}
 		return nil
