@@ -40,7 +40,7 @@ The batch processor preserves the exact authorization metadata keys:
 
 It uses `metadata_cardinality_limit: 2` for this two-tenant fixture. This is important: Collector batch metadata creates a separate batcher per distinct metadata combination. In production, cardinality must be bounded deliberately because each distinct combination creates a long-lived batcher and pending buffer.
 
-The v0.120.0 headers setter reads values using `from_context` from the authenticated receiver metadata. It does not derive authority from span/resource attributes. It adds:
+The v0.120.0 headers setter reads values using `from_context` from the authenticated receiver metadata. In this version it supports the context/static value sources used by this pilot; it does not derive authority from span/resource attributes or offer the later `from_attribute` source. It adds:
 
 - `X-Scope-OrgID` from `x-ltp-tenant-id`
 - `X-Ltp-Project-Id` from `x-ltp-project-id`
@@ -55,7 +55,7 @@ The exact-head M15 workflow runs a real containerized Collector and Envoy, not a
 - Two distinct workload JWTs resolve to two current PostgreSQL tenant/project bindings.
 - Both requests use the same Trace ID and contain the same deliberately forged `tenant.id` resource attribute. The resource attribute is not used as an authority source.
 - Both requests enter Envoy over HTTP/2; JWT authentication and ext_authz run before forwarding.
-- Envoy-to-Collector traffic is TLS 1.3 mTLS. The Collector requires the Envoy client certificate.
+- Envoy-to-Collector traffic is TLS 1.3 mTLS. The Collector requires the Envoy client certificate. The pilot tests HTTP/2 on the workload-to-Envoy leg; the Envoy-to-Collector OTLP/HTTP upstream is allowed to negotiate HTTP/1.1.
 - The Collector receives the authorization headers as request metadata and the batch processor partitions by all three scope keys.
 - The exporter emits two distinct requests. The echo backend must receive exactly one authoritative tenant/project/revision tuple per export.
 - The backend rejects missing/duplicate scope headers, empty payloads, wrong paths and any forwarded bearer token or verified identity header.
