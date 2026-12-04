@@ -53,6 +53,13 @@ static_resources:
           merge_slashes: false
           path_with_escaped_slashes_action: REJECT_REQUEST
           max_request_headers_kb: 16
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "pilot code=%RESPONSE_CODE% details=%RESPONSE_CODE_DETAILS% flags=%RESPONSE_FLAGS%\n"
           route_config:
             name: private_fixture
             virtual_hosts:
@@ -200,7 +207,25 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	authz := startEdgeServer(t, handler, authzCert)
+	var checks atomic.Int64
+	// Fixture-only diagnostics: never print raw claims, tokens, paths or TLS material.
+	probed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checks.Add(1)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		fmt.Printf("pilot check status=%d peer=%t content_length=%d transfer=%d issuer_count=%d subject_count=%d auth_count=%d workload_path=%t query_path=%t method_get=%t method_post=%t\n",
+			rec.Code, handler.authenticatedPeer(r), r.ContentLength, len(r.TransferEncoding),
+			len(r.Header.Values(verifiedIssuerHeader)), len(r.Header.Values(verifiedSubjectHeader)),
+			len(r.Header.Values("Authorization")), r.RequestURI == "/v1/traces", traceQueryPath.MatchString(r.RequestURI),
+			r.Method == http.MethodGet, r.Method == http.MethodPost)
+		for name, values := range rec.Header() {
+			for _, value := range values {
+				w.Header().Add(name, value)
+			}
+		}
+		w.WriteHeader(rec.Code)
+	})
+	authz := startEdgeServer(t, handler, authzCert, probed)
 
 	var delivered atomic.Int64
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +359,7 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
 			before := delivered.Load()
+			beforeChecks := checks.Load()
 			req, err := http.NewRequestWithContext(ctx, method, base+path, nil)
 			if err != nil {
 				t.Fatal("invalid fixture request")
@@ -361,7 +387,7 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 				return
 			}
 			if resp.StatusCode != 200 || string(body) != want || delivered.Load() != before+1 {
-				t.Fatalf("expected authoritative scope; status=%d", resp.StatusCode)
+				t.Fatalf("expected authoritative scope; status=%d authz_checks=%d upstream_calls=%d", resp.StatusCode, checks.Load()-beforeChecks, delivered.Load()-before)
 			}
 		})
 	}
@@ -393,5 +419,7 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 		t.Fatal("fixture catalog shutdown failed")
 	}
 	check("catalog-outage", "GET", queryB, humanToken, "", nil)
-	t.Log("PASS real Envoy JWT + mTLS + PostgreSQL scope and fail-closed pilot")
+	if !t.Failed() {
+		t.Log("PASS real Envoy JWT + mTLS + PostgreSQL scope and fail-closed pilot")
+	}
 }

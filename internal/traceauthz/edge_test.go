@@ -107,9 +107,13 @@ func (f *edgeFake) ResolveHuman(_ context.Context, p VerifiedPrincipal, project 
 	return Scope{"Tenant-A", "Project-A", 43}, nil
 }
 
-func startEdgeServer(t *testing.T, h *EdgeCheck, serverCert tls.Certificate) *httptest.Server {
+func startEdgeServer(t *testing.T, h *EdgeCheck, serverCert tls.Certificate, fixtureWrapper ...http.Handler) *httptest.Server {
 	t.Helper()
-	s := httptest.NewUnstartedServer(h)
+	var handler http.Handler = h
+	if len(fixtureWrapper) == 1 {
+		handler = fixtureWrapper[0]
+	}
+	s := httptest.NewUnstartedServer(handler)
 	s.TLS = h.ClientTLSConfig()
 	s.TLS.Certificates = []tls.Certificate{serverCert}
 	s.Config.ReadHeaderTimeout = 3 * time.Second

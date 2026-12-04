@@ -78,14 +78,14 @@ jobs:
           grep -F 'PASS real PostgreSQL trace authorization: scope, revocation, permissions and fail-closed' "$RUNNER_TEMP/trace-authz-test.log"
           grep -F 'PASS PostgreSQL trace administration: atomic audit, revision CAS, privilege boundaries' "$RUNNER_TEMP/trace-authz-test.log"
           grep -F 'PASS private mTLS trace check: peer, claim, route and scope boundary' "$RUNNER_TEMP/trace-authz-test.log"
-      - name: Resolve official Envoy pilot version to its immutable runtime digest
+      - name: Pull observed official Envoy v1.40.1 digest
+        env:
+          ENVOY_IMAGE: envoyproxy/envoy@sha256:713bb146f1a7c97ebc70e13d259f77ff36f2c5d00f3145677816af5af9bd1530
         run: |
           set -euo pipefail
-          docker pull envoyproxy/envoy:v1.40.1
-          ref="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' envoyproxy/envoy:v1.40.1 | sed -n 's|^\(docker.io/\)\?envoyproxy/envoy@sha256:|envoyproxy/envoy@sha256:|p' | sort -u)"
-          [[ "$ref" =~ ^envoyproxy/envoy@sha256:[0-9a-f]{64}$ ]]
-          printf 'TRACE_AUTHZ_ENVOY_IMAGE=%s\n' "$ref" >> "$GITHUB_ENV"
-          printf 'Resolved Envoy pilot image: %s\n' "$ref"
+          docker pull "$ENVOY_IMAGE"
+          docker image inspect --format '{{json .RepoDigests}}' "$ENVOY_IMAGE"
+          printf 'TRACE_AUTHZ_ENVOY_IMAGE=%s\n' "$ENVOY_IMAGE" >> "$GITHUB_ENV"
       - name: Real Envoy JWT and mTLS to PostgreSQL pilot
         env:
           TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
