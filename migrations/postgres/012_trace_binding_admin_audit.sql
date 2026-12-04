@@ -2,6 +2,8 @@
 -- Apply after 011 using a controlled PostgreSQL superuser migration identity.
 -- Runtime application roles remain NOLOGIN/minimum-privilege; this requirement
 -- applies only to schema/role migration ownership and function owner transfer.
+BEGIN;
+
 DO $migration_preflight$
 BEGIN
     IF NOT EXISTS (
@@ -17,8 +19,6 @@ BEGIN
     END IF;
 END
 $migration_preflight$;
-
-BEGIN;
 
 DO $roles$
 DECLARE
