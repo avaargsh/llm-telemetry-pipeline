@@ -98,6 +98,7 @@ static_resources:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
               failure_mode_allow: false
+              status_on_error: {code: ServiceUnavailable}
               clear_route_cache: false
               validate_mutations: true
               encode_raw_headers: true
@@ -328,7 +329,7 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 	runArgs := append([]string{}, dockerArgs[:1]...)
 	runArgs = append(runArgs, "--name", name)
 	runArgs = append(runArgs, dockerArgs[1:]...)
-	runArgs = append(runArgs, "-c", "/fixture/envoy.yaml", "--concurrency", "1", "--log-level", "warn")
+	runArgs = append(runArgs, "-c", "/fixture/envoy.yaml", "--concurrency", "1", "--log-level", "info")
 	cmd := exec.CommandContext(ctx, "docker", runArgs...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -387,7 +388,7 @@ func TestEnvoyTraceAuthorizationPilot(t *testing.T) {
 				return
 			}
 			if resp.StatusCode != 200 || string(body) != want || delivered.Load() != before+1 {
-				t.Fatalf("expected authoritative scope; status=%d authz_checks=%d upstream_calls=%d", resp.StatusCode, checks.Load()-beforeChecks, delivered.Load()-before)
+				t.Fatalf("expected authoritative scope; status=%d body=%q authz_checks=%d upstream_calls=%d", resp.StatusCode, string(body), checks.Load()-beforeChecks, delivered.Load()-before)
 			}
 		})
 	}
