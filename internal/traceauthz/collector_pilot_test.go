@@ -326,8 +326,9 @@ func collectorPilotGRPCRequest(spanIDHex, spanName string) []byte {
 	span = appendProtoBytes(span, 2, spanID)
 	span = appendProtoString(span, 5, spanName)
 	span = appendProtoUint(span, 6, 1)
-	span = appendProtoFixed64(span, 7, 1700000000000000000)
-	span = appendProtoFixed64(span, 8, 1700000000000001000)
+	start := uint64(time.Now().Add(-time.Second).UnixNano())
+	span = appendProtoFixed64(span, 7, start)
+	span = appendProtoFixed64(span, 8, start+1000)
 
 	scopeSpans := appendProtoBytes(nil, 1, scope)
 	scopeSpans = appendProtoBytes(scopeSpans, 2, span)
@@ -345,6 +346,11 @@ func collectorPilotGRPCFrame(message []byte) []byte {
 }
 
 func TestEnvoyCollectorMetadataPilot(t *testing.T) {
+	runEnvoyCollectorMetadataPilot(t, nil)
+}
+
+func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
+	t.Helper()
 	envoyImage := os.Getenv("TRACE_AUTHZ_ENVOY_IMAGE")
 	collectorImage := os.Getenv("TRACE_AUTHZ_COLLECTOR_IMAGE")
 	if envoyImage == "" || collectorImage == "" {
@@ -431,6 +437,13 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 			r.Header.Get(verifiedIssuerHeader) != "" ||
 			r.Header.Get(verifiedSubjectHeader) != "":
 			record.err = "caller credential or verified identity leaked to exporter"
+		}
+		if record.err == "" && tempo != nil {
+			// Keep the original scope/credential assertions, then forward the exact
+			// export body and encoding to the real disposable Tempo distributor.
+			if err := tempo.forward(r, body); err != nil {
+				record.err = err.Error()
+			}
 		}
 		exports <- record
 		if record.err != "" {
@@ -652,7 +665,8 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 	}
 
 	otlpBody := func(spanID, spanName string) []byte {
-		return []byte(fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"tenant.id","value":{"stringValue":"Tenant-Forged"}}]},"scopeSpans":[{"scope":{"name":"m15-gate-c"},"spans":[{"traceId":"0123456789abcdef0123456789abcdef","spanId":"%s","name":"%s","kind":1,"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000000001000"}]}]}]}`, spanID, spanName))
+		start := time.Now().Add(-time.Second).UnixNano()
+		return []byte(fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"tenant.id","value":{"stringValue":"Tenant-Forged"}}]},"scopeSpans":[{"scope":{"name":"m15-gate-c"},"spans":[{"traceId":"0123456789abcdef0123456789abcdef","spanId":"%s","name":"%s","kind":1,"startTimeUnixNano":"%d","endTimeUnixNano":"%d"}]}]}]}`, spanID, spanName, start, start+1000))
 	}
 	tokenA, tokenB := token(workloadA), token(workloadB)
 	send := func(jwt, spanID, spanName string) error {

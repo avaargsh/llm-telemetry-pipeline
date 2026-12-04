@@ -30,7 +30,7 @@ concurrency:
 jobs:
   catalog:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -153,6 +153,23 @@ jobs:
           test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
           go test -race -count=1 -v -run TestEnvoyCollectorMetadataPilot ./internal/traceauthz | tee "$RUNNER_TEMP/trace-collector-test.log"
           grep -F 'PASS Envoy HTTP/2 OTLP/HTTP + gRPC -> mTLS Collector -> metadata-partitioned headers_setter scope export' "$RUNNER_TEMP/trace-collector-test.log"
+      - name: Real Tempo scoped trace storage and container replacement pilot
+        env:
+          TEMPO_TEST_TAG: grafana/tempo@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          docker pull "$TEMPO_TEST_TAG"
+          TRACE_AUTHZ_TEMPO_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' "$TEMPO_TEST_TAG")"
+          [[ "$TRACE_AUTHZ_TEMPO_IMAGE" =~ ^grafana/tempo@sha256:[a-f0-9]{64}$ ]]
+          export TRACE_AUTHZ_TEMPO_IMAGE
+          printf 'Tempo lab image: %s\n' "$TRACE_AUTHZ_TEMPO_IMAGE"
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE" && test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyCollectorTempoStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-tempo-test.log"
+          grep -F 'PASS Tempo same-Trace-ID scoped readback:' "$RUNNER_TEMP/trace-tempo-test.log"
+          grep -F 'PASS Tempo container replacement with retained local storage:' "$RUNNER_TEMP/trace-tempo-test.log"
       - name: Stop disposable PostgreSQL fixture
         if: always()
         run: docker compose -f deployments/docker-compose.yml down -v
