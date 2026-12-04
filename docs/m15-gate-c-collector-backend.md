@@ -72,11 +72,12 @@ The current C0 config validation is not live ingest evidence. A separate candida
 `internal/traceauthz/collector_pilot_test.go` and
 [the Gate C1 acceptance notes](m15-gate-c-collector-metadata.md).
 
-The candidate starts the pinned Envoy and Collector containers, sends two HTTP/2 OTLP/JSON
-requests with distinct JWT workload identities through Envoy, resolves both scopes from
-PostgreSQL, and forwards them over mTLS to the Collector. The Collector receiver captures
-request metadata, the batch processor partitions by tenant/project/revision, and the
-v0.120.1 alpha headers setter adds the catalog-derived scope to an OTLP/HTTP exporter.
+The candidate starts the pinned Envoy and Collector containers, sends HTTP/2 OTLP/JSON
+requests and OTLP/gRPC Export RPCs with distinct JWT workload identities through Envoy,
+resolves both scopes from PostgreSQL, and forwards them over mTLS to the corresponding
+Collector receivers. The Collector receivers capture request metadata, the batch processor
+partitions by tenant/project/revision, and the v0.120.1 alpha headers setter adds the
+catalog-derived scope to an OTLP/HTTP exporter.
 A disposable echo backend verifies separate tenant-scoped export requests, rejects
 credential leakage and missing/duplicate scope headers, and a direct Collector request
 without the Envoy client certificate must fail at TLS.
