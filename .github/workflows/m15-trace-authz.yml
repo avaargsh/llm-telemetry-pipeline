@@ -70,7 +70,7 @@ jobs:
           set -euo pipefail
           compose=(docker compose -f deployments/docker-compose.yml)
           identity="$("${compose[@]}" exec -T postgres sh -c \
-            "PGPASSWORD='disposable-migration-only' psql -XAt -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry -c \\\"SELECT session_user || '|' || rolsuper::text || '|' || rolcreaterole::text FROM pg_catalog.pg_roles WHERE rolname = session_user\\\"")"
+            'PGPASSWORD=disposable-migration-only psql -XAt -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry -c "SELECT session_user || chr(124) || rolsuper::text || chr(124) || rolcreaterole::text FROM pg_catalog.pg_roles WHERE rolname = session_user"')"
           test "$identity" = 'trace_authz_ci_migrator|f|t'
           set +e
           "${compose[@]}" exec -T postgres sh -c \
