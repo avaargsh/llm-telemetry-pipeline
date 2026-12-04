@@ -89,6 +89,9 @@ static_resources:
               - match: {path: "/v1/traces"}
                 requires:
                   provider_and_audiences: {provider_name: pilot, audiences: [ltp-trace-ingest]}
+              - match: {path: "/opentelemetry.proto.collector.trace.v1.TraceService/Export"}
+                requires:
+                  provider_and_audiences: {provider_name: pilot, audiences: [ltp-trace-ingest]}
               - match: {prefix: "/v1/projects/"}
                 requires:
                   provider_and_audiences: {provider_name: pilot, audiences: [ltp-trace-query]}
