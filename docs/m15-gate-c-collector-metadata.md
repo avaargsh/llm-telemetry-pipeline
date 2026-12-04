@@ -24,7 +24,7 @@ Workload OTLP/HTTP JSON over HTTP/2 + Bearer JWT
 
 ## Collector contract
 
-The pilot uses the existing immutable Collector Contrib v0.120.0 image digest from the trace-query lab. It uses the v0.120.0 `headers_setter` extension, which is **alpha**.
+The pilot uses the existing immutable Collector Contrib v0.120.1 image digest from the trace-query lab. It uses the v0.120.1 `headers_setter` extension, which is **alpha**.
 
 The receiver is configured with:
 
@@ -40,13 +40,13 @@ The batch processor preserves the exact authorization metadata keys:
 
 It uses `metadata_cardinality_limit: 2` for this two-tenant fixture. This is important: Collector batch metadata creates a separate batcher per distinct metadata combination. In production, cardinality must be bounded deliberately because each distinct combination creates a long-lived batcher and pending buffer.
 
-The v0.120.0 headers setter reads values using `from_context` from the authenticated receiver metadata. In this version it supports the context/static value sources used by this pilot; it does not derive authority from span/resource attributes or offer the later `from_attribute` source. It adds:
+The v0.120.1 headers setter reads values using `from_context` from the authenticated receiver metadata. In this version it supports the context/static value sources used by this pilot; it does not derive authority from span/resource attributes or offer the later `from_attribute` source. It adds:
 
 - `X-Scope-OrgID` from `x-ltp-tenant-id`
 - `X-Ltp-Project-Id` from `x-ltp-project-id`
 - `X-Ltp-Authz-Revision` from `x-ltp-authz-revision`
 
-References: [headers_setter v0.120.0](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/v0.120.0/extension/headerssetterextension), [OTLP receiver v0.120.0](https://github.com/open-telemetry/opentelemetry-collector/tree/v0.120.0/receiver/otlpreceiver), [batch processor v0.120.0](https://github.com/open-telemetry/opentelemetry-collector/tree/v0.120.0/processor/batchprocessor), [TLS configuration v0.120.0](https://github.com/open-telemetry/opentelemetry-collector/tree/v0.120.0/config/configtls).
+References: [headers_setter v0.120.1](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/v0.120.1/extension/headerssetterextension), [OTLP receiver v0.120.1](https://github.com/open-telemetry/opentelemetry-collector/tree/v0.120.1/receiver/otlpreceiver), [batch processor v0.120.1](https://github.com/open-telemetry/opentelemetry-collector/tree/v0.120.1/processor/batchprocessor), [TLS configuration v0.120.1](https://github.com/open-telemetry/opentelemetry-collector/tree/v0.120.1/config/configtls).
 
 ## Acceptance cases
 
@@ -66,7 +66,7 @@ The test does not query a real multi-tenant trace store. The echo backend proves
 
 ## Limitations and HOLD
 
-- The v0.120.0 headers setter extension is alpha; evaluate its stability and support before production adoption.
+- The v0.120.1 headers setter extension is alpha; evaluate its stability and support before production adoption.
 - The test uses OTLP/HTTP JSON from the workload to exercise the actual HTTP/2 edge path. It does not claim gRPC ingress acceptance.
 - Envoy-to-Collector uses a dedicated mTLS cluster, but the exporter-to-echo hop is plaintext on the disposable host network.
 - The echo backend is not Tempo, Mimir or another tenant-aware storage system. No query authorization, cross-tenant readback, retention, deletion or persistence is proven.
