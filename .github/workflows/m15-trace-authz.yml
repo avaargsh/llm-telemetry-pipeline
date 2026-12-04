@@ -5,6 +5,7 @@ on:
       - "internal/traceauthz/**"
       - "migrations/postgres/**"
       - "deployments/docker-compose.yml"
+      - "deployments/trace-query-lab/**"
       - "go.mod"
       - "go.sum"
       - "docs/m15-*.md"
@@ -15,6 +16,7 @@ on:
       - "internal/traceauthz/**"
       - "migrations/postgres/**"
       - "deployments/docker-compose.yml"
+      - "deployments/trace-query-lab/**"
       - "go.mod"
       - "go.sum"
       - "docs/m15-*.md"
@@ -117,6 +119,29 @@ jobs:
           test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
           go test -race -count=1 -v -run '^TestEnvoyTraceAuthorizationPilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-envoy-test.log"
           grep -F 'PASS real Envoy JWT + mTLS + PostgreSQL scope and fail-closed pilot' "$RUNNER_TEMP/trace-envoy-test.log"
+      - name: Validate pinned dynamic Collector tenant propagation config
+        env:
+          COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          LAB_INGEST_TOKEN: disposable-collector-ingest-token
+        run: |
+          set -euo pipefail
+          docker pull "$COLLECTOR_IMAGE"
+          docker run --rm "$COLLECTOR_IMAGE" components | tee "$RUNNER_TEMP/m15-collector-components.txt"
+          grep -F 'headers_setter' "$RUNNER_TEMP/m15-collector-components.txt"
+          grep -F 'otlphttp' "$RUNNER_TEMP/m15-collector-components.txt"
+          mkdir -p "$RUNNER_TEMP/m15-collector-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=collector.fixture" \
+            -keyout "$RUNNER_TEMP/m15-collector-tls/collector.key" \
+            -out "$RUNNER_TEMP/m15-collector-tls/collector.crt"
+          docker run --rm -e LAB_INGEST_TOKEN \
+            -v "$PWD/deployments/trace-query-lab/collector-dynamic-tempo.yaml:/tmp/collector.yaml:ro" \
+            -v "$RUNNER_TEMP/m15-collector-tls:/lab/tls:ro" \
+            "$COLLECTOR_IMAGE" validate --config=/tmp/collector.yaml
+          grep -F 'from_context: x-ltp-tenant-id' deployments/trace-query-lab/collector-dynamic-tempo.yaml
+          if grep -Eq 'default_value|tenant\.id|baggage' deployments/trace-query-lab/collector-dynamic-tempo.yaml; then
+            echo 'dynamic Collector config contains an unsafe tenant fallback or payload-derived scope'
+            exit 1
+          fi
       - name: Stop disposable PostgreSQL fixture
         if: always()
         run: docker compose -f deployments/docker-compose.yml down -v
