@@ -1,0 +1,74 @@
+name: m15-trace-authz-postgres
+on:
+  pull_request:
+    paths:
+      - "internal/traceauthz/**"
+      - "migrations/postgres/**"
+      - "deployments/docker-compose.yml"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/m15-trace-authz.yml"
+  push:
+    branches: [master]
+    paths:
+      - "internal/traceauthz/**"
+      - "migrations/postgres/**"
+      - "deployments/docker-compose.yml"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/m15-trace-authz.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact tested HEAD
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go mod download
+      - run: go mod verify
+      - name: Start existing PostgreSQL fixture and apply all migrations
+        run: docker compose -f deployments/docker-compose.yml up -d postgres
+      - name: Provision disposable least-privilege login
+        run: |
+          set -euo pipefail
+          compose=(docker compose -f deployments/docker-compose.yml)
+          for i in $(seq 1 60); do
+            if "${compose[@]}" exec -T postgres psql -U telemetry -d telemetry -tAc               "SELECT count(*) FROM public.trace_active_bindings" >/dev/null 2>&1 &&
+              "${compose[@]}" exec -T postgres pg_isready -h 127.0.0.1 -U telemetry -d telemetry >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$i" -eq 60 ]; then exit 1; fi
+            sleep 2
+          done
+          "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U telemetry -d telemetry <<'SQL'
+          CREATE ROLE trace_authz_ci_reader LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-ci-only';
+          GRANT llm_telemetry_trace_authz_reader TO trace_authz_ci_reader;
+          SQL
+      - name: Unit and real PostgreSQL authorization regression under race detector
+        env:
+          TRACE_AUTHZ_TEST_ADMIN_DSN: postgres://telemetry:localdev-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_TEST_ADMIN_DSN" && test -n "$TRACE_AUTHZ_TEST_READER_DSN"
+          go test -race -count=1 -v ./internal/traceauthz | tee "$RUNNER_TEMP/trace-authz-test.log"
+          grep -F 'PASS real PostgreSQL trace authorization: scope, revocation, permissions and fail-closed' "$RUNNER_TEMP/trace-authz-test.log"
+      - name: Stop disposable PostgreSQL fixture
+        if: always()
+        run: docker compose -f deployments/docker-compose.yml down -v
