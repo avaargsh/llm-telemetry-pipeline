@@ -48,6 +48,15 @@ extensions:
 receivers:
   otlp:
     protocols:
+      grpc:
+        endpoint: 127.0.0.1:@COLLECTOR_GRPC@
+        include_metadata: true
+        tls:
+          cert_file: /fixture/collector.crt
+          key_file: /fixture/collector.key
+          client_ca_file: /fixture/proxy-ca.crt
+          min_version: "1.3"
+          max_version: "1.3"
       http:
         endpoint: 127.0.0.1:@COLLECTOR@
         include_metadata: true
@@ -127,6 +136,8 @@ static_resources:
               routes:
               - match: {path: "/v1/traces"}
                 route: {cluster: collector, timeout: 10s}
+              - match: {path: "/opentelemetry.proto.collector.trace.v1.TraceService/Export"}
+                route: {cluster: collector-grpc, timeout: 10s}
               - match: {prefix: "/"}
                 direct_response: {status: 404}
           http_filters:
@@ -215,6 +226,30 @@ static_resources:
       endpoints:
       - lb_endpoints:
         - endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: @COLLECTOR@}}}
+    transport_socket:
+      name: envoy.transport_sockets.tls
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+        sni: collector.example.test
+        common_tls_context:
+          tls_params: {tls_minimum_protocol_version: TLSv1_3, tls_maximum_protocol_version: TLSv1_3}
+          tls_certificates:
+          - certificate_chain: {filename: /fixture/proxy.crt}
+            private_key: {filename: /fixture/proxy.key}
+          validation_context:
+            trusted_ca: {filename: /fixture/collector-ca.crt}
+            match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher: {exact: collector.example.test}
+  - name: collector-grpc
+    type: STATIC
+    connect_timeout: 2s
+    http2_protocol_options: {}
+    load_assignment:
+      cluster_name: collector-grpc
+      endpoints:
+      - lb_endpoints:
+        - endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: @COLLECTOR_GRPC@}}}
     transport_socket:
       name: envoy.transport_sockets.tls
       typed_config:
