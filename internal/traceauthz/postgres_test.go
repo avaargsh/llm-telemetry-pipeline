@@ -8,6 +8,7 @@ import (
 func TestValidIssuer(t *testing.T) {
 	for _, value := range []string{
 		"https://issuer.example",
+		"https://issuer.example/",
 		"https://issuer.example/oidc/tenant-a",
 		"https://issuer.example:8443/realms/acme",
 	} {
@@ -19,7 +20,7 @@ func TestValidIssuer(t *testing.T) {
 		"", "http://issuer.example", "issuer.example",
 		"https://", "https://user:pass@issuer.example",
 		"https://issuer.example?tenant=a", "https://issuer.example#fragment",
-		"https://issuer.example/", " https://issuer.example",
+		" https://issuer.example",
 		"https://issuer.example ", "https://issuer.example\n",
 		strings.Repeat("a", 513),
 	} {
