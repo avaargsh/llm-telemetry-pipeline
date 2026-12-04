@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	traceGRPCExportPath   = "/opentelemetry.proto.collector.trace.v1.TraceService/Export"
 	verifiedIssuerHeader  = "X-Ltp-Verified-Issuer"
 	verifiedSubjectHeader = "X-Ltp-Verified-Subject"
 	tenantScopeHeader     = "X-Ltp-Tenant-Id"
@@ -120,7 +121,8 @@ func (h *EdgeCheck) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var err error
 	project := ""
 	switch {
-	case r.Method == http.MethodPost && r.RequestURI == "/v1/traces":
+	case r.Method == http.MethodPost &&
+		(r.RequestURI == "/v1/traces" || r.RequestURI == traceGRPCExportPath):
 		scope, err = h.resolver.ResolveWorkload(r.Context(), p)
 	case r.Method == http.MethodGet:
 		match := traceQueryPath.FindStringSubmatch(r.RequestURI)
