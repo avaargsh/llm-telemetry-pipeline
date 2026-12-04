@@ -119,10 +119,45 @@ func (p *tempoStoragePilot) forward(r *http.Request, body []byte) error {
 	if err!=nil || len(reply)>65536 || resp.StatusCode!=http.StatusOK {
 		return fmt.Errorf("Tempo ingest failed: status=%d",resp.StatusCode)
 	}
-	// OTLP/HTTP protobuf response is empty on complete success; any response
-	// fields (including partial_success) are treated as an acceptance failure.
-	if len(reply)!=0 { return fmt.Errorf("unexpected nonempty Tempo OTLP response") }
+	if err := validateTempoOTLPReply(reply); err != nil {
+		return fmt.Errorf("%w (content-type=%q)", err, resp.Header.Get("Content-Type"))
+	}
 	return nil
+}
+
+// The OTLP proto explicitly treats an empty partial_success as full success.
+// Accept only the empty response and canonical zero-valued encodings in this lab.
+func validateTempoOTLPReply(reply []byte) error {
+	for _, allowed := range [][]byte{nil, {0x0a, 0x00}, {0x0a, 0x02, 0x08, 0x00}, {0x0a, 0x02, 0x12, 0x00}, {0x0a, 0x04, 0x08, 0x00, 0x12, 0x00}, {0x0a, 0x04, 0x12, 0x00, 0x08, 0x00}} {
+		if bytes.Equal(reply, allowed) {
+			return nil
+		}
+	}
+	return fmt.Errorf("Tempo OTLP acknowledgement was not an empty success (bytes=%d)", len(reply))
+}
+
+func TestTempoOTLPReply(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body []byte
+		ok   bool
+	}{
+		{"empty", nil, true},
+		{"empty-partial-success", []byte{0x0a, 0x00}, true},
+		{"explicit-zero", []byte{0x0a, 0x02, 0x08, 0x00}, true},
+		{"explicit-empty-message", []byte{0x0a, 0x02, 0x12, 0x00}, true},
+		{"rejected", []byte{0x0a, 0x02, 0x08, 0x01}, false},
+		{"warning", []byte{0x0a, 0x03, 0x12, 0x01, 'x'}, false},
+		{"truncated", []byte{0x0a, 0x02, 0x08}, false},
+		{"unknown", []byte{0x12, 0x00}, false},
+		{"duplicate", []byte{0x0a, 0x00, 0x0a, 0x00}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if (validateTempoOTLPReply(tc.body) == nil) != tc.ok {
+				t.Fatalf("unexpected ACK verdict for %x", tc.body)
+			}
+		})
+	}
 }
 
 func (p *tempoStoragePilot) query(tenant string) (int,[]byte,error) {
