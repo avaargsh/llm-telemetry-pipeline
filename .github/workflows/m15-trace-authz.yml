@@ -151,7 +151,7 @@ jobs:
           set -euo pipefail
           test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
           test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
-          go test -race -count=1 -v -run '^TestEnvoyCollectorMetadataPilot ./internal/traceauthz | tee "$RUNNER_TEMP/trace-collector-test.log"
+          go test -race -count=1 -v -run TestEnvoyCollectorMetadataPilot ./internal/traceauthz | tee "$RUNNER_TEMP/trace-collector-test.log"
           grep -F 'PASS Envoy HTTP/2 OTLP -> mTLS Collector -> metadata-partitioned headers_setter scope export' "$RUNNER_TEMP/trace-collector-test.log"
       - name: Stop disposable PostgreSQL fixture
         if: always()
