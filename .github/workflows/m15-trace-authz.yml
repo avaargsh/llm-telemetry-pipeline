@@ -63,7 +63,27 @@ jobs:
           GRANT llm_telemetry_trace_authz_admin TO trace_authz_ci_operator;
           CREATE ROLE trace_authz_ci_auditor LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-ci-only';
           GRANT llm_telemetry_trace_authz_auditor TO trace_authz_ci_auditor;
+          CREATE ROLE trace_authz_ci_migrator LOGIN CREATEROLE NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-migration-only';
           SQL
+      - name: Verify migration 012 rejects non-superuser CREATEROLE before DDL
+        run: |
+          set -euo pipefail
+          compose=(docker compose -f deployments/docker-compose.yml)
+          identity="$("${compose[@]}" exec -T postgres sh -c \
+            "PGPASSWORD='disposable-migration-only' psql -XAt -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry -c \\\"SELECT session_user || '|' || rolsuper::text || '|' || rolcreaterole::text FROM pg_catalog.pg_roles WHERE rolname = session_user\\\"")"
+          test "$identity" = 'trace_authz_ci_migrator|f|t'
+          set +e
+          "${compose[@]}" exec -T postgres sh -c \
+            "PGPASSWORD='disposable-migration-only' psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U trace_authz_ci_migrator -d telemetry" \
+            < migrations/postgres/012_trace_binding_admin_audit.sql \
+            > "$RUNNER_TEMP/m15-migration-guard.log" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo 'non-superuser migration unexpectedly succeeded'
+            exit 1
+          fi
+          grep -F 'migration 012 must be executed by a PostgreSQL superuser' "$RUNNER_TEMP/m15-migration-guard.log"
       - name: Unit and real PostgreSQL authorization regression under race detector
         env:
           TRACE_AUTHZ_TEST_ADMIN_DSN: postgres://telemetry:localdev-only@127.0.0.1:15432/telemetry?sslmode=disable
