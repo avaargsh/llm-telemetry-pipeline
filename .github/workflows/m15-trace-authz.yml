@@ -171,6 +171,18 @@ jobs:
           go test -race -count=1 -v -run '^TestEnvoyCollectorTempoStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-tempo-test.log"
           grep -F 'PASS Tempo same-Trace-ID scoped readback:' "$RUNNER_TEMP/trace-tempo-test.log"
           grep -F 'PASS Tempo container replacement with retained local storage:' "$RUNNER_TEMP/trace-tempo-test.log"
+      - name: Real same-tenant cross-project Tempo storage pilot
+        env:
+          TRACE_AUTHZ_TEMPO_IMAGE: grafana/tempo@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_ADMIN_DSN: postgres://telemetry:localdev-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyCollectorProjectStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS same-tenant cross-project Tempo readback:' "$RUNNER_TEMP/trace-project-test.log"
       - name: Stop disposable PostgreSQL fixture
         if: always()
         run: docker compose -f deployments/docker-compose.yml down -v

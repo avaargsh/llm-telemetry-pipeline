@@ -230,11 +230,15 @@ func TestVerifyTempoTenantTrace(t *testing.T) {
 	}
 }
 
-func (p *tempoStoragePilot) verify(t *testing.T) {
+func (p *tempoStoragePilot) verify(t *testing.T, project ...*projectRoutingPilot) {
 	t.Helper()
+	scopeA, scopeB := "Tenant-A", "Tenant-B"
+	if len(project) == 1 {
+		scopeA, scopeB = project[0].scopeA, project[0].scopeB
+	}
 	for _,tc:=range []struct{tenant string; spans map[string]string}{
-		{"Tenant-A",map[string]string{"aaaaaaaaaaaaaaaa":"tenant-a-http-span","cccccccccccccccc":"tenant-a-grpc-span"}},
-		{"Tenant-B",map[string]string{"bbbbbbbbbbbbbbbb":"tenant-b-http-span","dddddddddddddddd":"tenant-b-grpc-span"}},
+		{scopeA,map[string]string{"aaaaaaaaaaaaaaaa":"tenant-a-http-span","cccccccccccccccc":"tenant-a-grpc-span"}},
+		{scopeB,map[string]string{"bbbbbbbbbbbbbbbb":"tenant-b-http-span","dddddddddddddddd":"tenant-b-grpc-span"}},
 	} {
 		deadline:=time.Now().Add(45*time.Second)
 		for {
@@ -248,12 +252,28 @@ func (p *tempoStoragePilot) verify(t *testing.T) {
 			time.Sleep(500*time.Millisecond)
 		}
 	}
-	for _,tc:=range []struct{tenant string; notFound bool}{{"Tenant-Forged",true},{"Tenant-Unknown",true},{"",false},{"Tenant-A|Tenant-B",false}} {
+	for _,tc:=range []struct{tenant string; notFound bool}{{"Tenant-Forged",true},{"Tenant-Unknown",true},{"",false},{scopeA+"|"+scopeB,false}} {
 		status,_,err:=p.query(tc.tenant)
 		if err!=nil || (tc.notFound && status!=http.StatusNotFound) || (!tc.notFound && (status<400 || status>=500)) {
 			t.Fatalf("tenant-negative query unexpectedly accepted or unavailable: tenant=%q status=%d err=%v",tc.tenant,status,err)
 		}
 	}
+}
+
+func TestEnvoyCollectorProjectStoragePilot(t *testing.T) {
+	image := os.Getenv("TRACE_AUTHZ_TEMPO_IMAGE")
+	if image == "" || os.Getenv("TRACE_AUTHZ_TEST_ADMIN_DSN") == "" {
+		t.Skip("requires pinned Tempo image and disposable registry provisioner")
+	}
+	p := newTempoStoragePilot(t, image)
+	project := &projectRoutingPilot{}
+	runEnvoyCollectorMetadataPilot(t, p, project)
+	p.verify(t, project)
+	status, _, err := p.query(project.tenant)
+	if err != nil || status != http.StatusNotFound {
+		t.Fatalf("logical tenant unexpectedly has a trace: status=%d err=%v", status, err)
+	}
+	t.Log("PASS same-tenant cross-project Tempo readback: exact project identities and unmapped/forged selectors denied")
 }
 
 func TestEnvoyCollectorTempoStoragePilot(t *testing.T) {

@@ -349,7 +349,11 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 	runEnvoyCollectorMetadataPilot(t, nil)
 }
 
-func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
+type projectRoutingPilot struct {
+	tenant, scopeA, scopeB string
+}
+
+func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot, projectMode ...*projectRoutingPilot) {
 	t.Helper()
 	envoyImage := os.Getenv("TRACE_AUTHZ_ENVOY_IMAGE")
 	collectorImage := os.Getenv("TRACE_AUTHZ_COLLECTOR_IMAGE")
@@ -394,8 +398,34 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 		}
 		return revision
 	}
-	revisionA := bind(workloadA, "Tenant-A", "Project-A", "registration")
-	revisionB := bind(workloadB, "Tenant-B", "Project-B", "registration")
+	var project *projectRoutingPilot
+	tenantA, tenantB := "Tenant-A", "Tenant-B"
+	backendA, backendB := tenantA, tenantB
+	if len(projectMode) == 1 {
+		project = projectMode[0]
+		project.tenant = "project-pilot-" + unique
+		tenantA, tenantB = project.tenant, project.tenant
+		owner := open("TRACE_AUTHZ_TEST_ADMIN_DSN", "telemetry")
+		provision := func(name string) string {
+			t.Helper()
+			var id string
+			if err := owner.QueryRowContext(ctx, "INSERT INTO public.trace_storage_scopes(tenant_id,project_id) VALUES($1,$2) RETURNING storage_scope_id", project.tenant, name).Scan(&id); err != nil || !storageScopeID.MatchString(id) {
+				t.Fatalf("storage scope provisioning failed: %v", err)
+			}
+			return id
+		}
+		project.scopeA, project.scopeB = provision("Project-A"), provision("Project-B")
+		backendA, backendB = project.scopeA, project.scopeB
+		if backendA == backendB {
+			t.Fatal("distinct projects received the same storage scope")
+		}
+	}
+	revisionA := bind(workloadA, tenantA, "Project-A", "registration")
+	revisionB := bind(workloadB, tenantB, "Project-B", "registration")
+	unmapped := "collector-unmapped-" + unique
+	if project != nil {
+		bind(unmapped, project.tenant, "Project-Unmapped", "registration")
+	}
 
 	proxyCA, authzCA, ingressCA, collectorCA := newTestCA(t), newTestCA(t), newTestCA(t), newTestCA(t)
 	_, proxyCert, proxyKey := proxyCA.leaf(t, edgeDNS, 22, x509.ExtKeyUsageClientAuth)
@@ -403,7 +433,13 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 	_, ingressCert, ingressKey := ingressCA.leaf(t, "ingress.example.test", 24, x509.ExtKeyUsageServerAuth)
 	_, collectorCert, collectorKey := collectorCA.leaf(t, "collector.example.test", 25, x509.ExtKeyUsageServerAuth)
 
-	handler, err := NewEdgeCheck(NewResolver(reader), proxyCA.pool, edgeDNS, edgeIssuer)
+	var handler *EdgeCheck
+	var err error
+	if project != nil {
+		handler, err = NewStorageEdgeCheck(NewResolver(reader), proxyCA.pool, edgeDNS, edgeIssuer)
+	} else {
+		handler, err = NewEdgeCheck(NewResolver(reader), proxyCA.pool, edgeDNS, edgeIssuer)
+	}
 	if err != nil {
 		t.Fatal("edge check configuration failed")
 	}
@@ -437,6 +473,12 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 			r.Header.Get(verifiedIssuerHeader) != "" ||
 			r.Header.Get(verifiedSubjectHeader) != "":
 			record.err = "caller credential or verified identity leaked to exporter"
+		}
+		if project != nil && record.err == "" {
+			if (record.tenant != backendA || record.project != "Project-A" || record.revision != strconv.FormatInt(revisionA, 10)) &&
+				(record.tenant != backendB || record.project != "Project-B" || record.revision != strconv.FormatInt(revisionB, 10)) {
+				record.err = "project scope does not match the exact catalog binding"
+			}
 		}
 		if record.err == "" && tempo != nil {
 			// Keep the original scope/credential assertions, then forward the exact
@@ -505,6 +547,10 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 		"@HEALTH@", healthPort,
 		"@BACKEND@", port(backend.URL),
 	).Replace(collectorPilotConfig)
+	if project != nil {
+		collectorConfig = strings.Replace(collectorConfig, "from_context: x-ltp-tenant-id", "from_context: x-ltp-storage-scope-id", 1)
+		collectorConfig = strings.Replace(collectorConfig, "metadata_keys:\n", "metadata_keys:\n      - x-ltp-storage-scope-id\n", 1)
+	}
 	write("collector.yaml", []byte(collectorConfig))
 
 	collectorName := "m15-collector-" + unique
@@ -609,6 +655,12 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 		"@COLLECTOR@", collectorPort,
 		"@COLLECTOR_GRPC@", collectorGRPCPort,
 	).Replace(envoyCollectorPilotConfig)
+	// Both modes reject client-supplied storage headers; only the project
+	// mode allows the private authorization service to mint that header.
+	envoyConfig = strings.Replace(envoyConfig, "                - {exact: x-scope-orgid}", "                - {exact: x-ltp-storage-scope-id}\n                - {exact: x-scope-orgid}", 1)
+	if project != nil {
+		envoyConfig = strings.Replace(envoyConfig, "                    - {exact: x-ltp-authz-revision}", "                    - {exact: x-ltp-authz-revision}\n                    - {exact: x-ltp-storage-scope-id}", 1)
+	}
 	write("jwks.json", jwks)
 	write("envoy.yaml", []byte(envoyConfig))
 
@@ -744,7 +796,7 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 			if !strings.HasPrefix(record.contentType, "application/x-protobuf") {
 				t.Fatalf("unexpected OTLP exporter content type: %q", record.contentType)
 			}
-			if record.tenant != "Tenant-A" && record.tenant != "Tenant-B" {
+			if record.tenant != backendA && record.tenant != backendB {
 				t.Fatalf("exporter used non-authoritative tenant scope: %q", record.tenant)
 			}
 			if _, exists := seen[record.tenant]; exists {
@@ -755,9 +807,9 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 			t.Fatalf("timed out waiting for tenant-partitioned OTLP exports; received %d", len(seen))
 		}
 	}
-	if seen["Tenant-A"].project != "Project-A" || seen["Tenant-A"].revision != strconv.FormatInt(revisionA, 10) ||
-		seen["Tenant-B"].project != "Project-B" || seen["Tenant-B"].revision != strconv.FormatInt(revisionB, 10) {
-		t.Fatalf("Collector exporter headers did not preserve catalog scopes: A=%+v B=%+v", seen["Tenant-A"], seen["Tenant-B"])
+	if seen[backendA].project != "Project-A" || seen[backendA].revision != strconv.FormatInt(revisionA, 10) ||
+		seen[backendB].project != "Project-B" || seen[backendB].revision != strconv.FormatInt(revisionB, 10) {
+		t.Fatal("Collector exporter headers did not preserve exact catalog scopes")
 	}
 	if delivered.Load() != 2 {
 		t.Fatalf("expected exactly two authorized OTLP exports, got %d", delivered.Load())
@@ -772,6 +824,7 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 		{tenantScopeHeader, "Tenant-B"},
 		{projectScopeHeader, "Project-B"},
 		{revisionScopeHeader, "999"},
+		{storageScopeHeader, backendB},
 		{"X-Scope-OrgID", "Tenant-B"},
 		{"X-Tenant", "Tenant-B"},
 	} {
@@ -794,6 +847,23 @@ func runEnvoyCollectorMetadataPilot(t *testing.T, tempo *tempoStoragePilot) {
 		}
 		if delivered.Load() != beforeSpoof {
 			t.Fatalf("forged scope header %s reached Collector exporter", forged.header)
+		}
+	}
+	if project != nil {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, edgeURL+"/v1/traces",
+			bytes.NewReader(otlpBody("eeeeeeeeeeeeeeee", "unmapped-project-span")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token(unmapped))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := ingressClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("unmapped project was not denied: %d", resp.StatusCode)
 		}
 	}
 	time.Sleep(250 * time.Millisecond)
