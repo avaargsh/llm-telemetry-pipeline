@@ -104,7 +104,7 @@ Requirements:
 - Only ext_authz success may create the reserved headers; Envoy's upstream allowlist contains only these names.
 - Reject missing, duplicate, oversized or malformed scope values. Never append a second value.
 - Collector and query backend listeners accept traffic only from the authenticated edge on private network/mTLS identities.
-- Jaeger x-tenant or a Tempo X-Scope-OrgID value is a backend routing selector, not a credential. It must be derived from the verified internal scope after authorization.
+- Jaeger x-tenant or a Tempo X-Scope-OrgID value is a backend routing selector, not a credential. It must be derived from the verified internal scope after authorization. If Tempo is selected, emit exactly one backend tenant ID, reject pipe-delimited or duplicate tenant values, and disable/block cross-tenant query federation for the ACP path; Tempo supports federated queries when multiple tenant IDs are supplied in X-Scope-OrgID.
 - Disable or privately bind alternate query paths, including Jaeger gRPC. A protected HTTP reverse proxy does not protect a directly reachable gRPC listener.
 - The edge and authz service fail closed on missing JWT, unknown issuer, wrong audience, invalid signature, expired token, stale/revoked binding, authz timeout, DB outage or unexpected response.
 
@@ -162,7 +162,7 @@ Requirements:
 
 ## 8. Open design questions (must be closed before Gate B/C)
 
-1. **Trace backend:** keep Jaeger/Badger for static regression only, or select a multi-tenant production backend such as Tempo? A shared backend is allowed only after its tenant isolation and query API are independently verified. Physical per-tenant isolation remains a valid fallback.
+1. **Trace backend:** keep Jaeger/Badger for static regression only, or select Tempo as a production candidate? Tempo natively uses X-Scope-OrgID for OTLP gRPC/HTTP writes and scoped reads, but does not include an authentication layer; it assumes a trusted authenticating reverse proxy sets the tenant header. Tempo also supports cross-tenant query federation when multiple tenant IDs are sent in that header. Therefore the edge must overwrite the header with exactly one catalog-derived tenant ID, reject pipe-delimited/multiple values, and block federation on the ACP route. A shared backend is allowed only after these controls and its query API are independently verified. Physical per-tenant isolation remains a valid fallback.
 2. **Edge deployment:** standalone Envoy or the organization's existing ingress/service-mesh gateway? The selected deployment must support the required JWT + ext_authz filter chain and HTTP/2 OTLP.
 3. **Principal issuer model:** which trusted issuer(s) mint workload and human tokens, how are audiences assigned, and how are workload subjects rotated when installations are replaced?
 4. **Project selection:** define the canonical opaque project ID format and whether human query uses project path selection or an ACP-issued resource handle. It is a selector only; membership lookup remains authoritative.
@@ -178,6 +178,9 @@ Requirements:
 - [Envoy external authorization filter](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/ext_authz_filter): calls an authorization service and can apply upstream header mutations.
 - [Jaeger 2.23 security guidance](https://www.jaegertracing.io/docs/2.23/deployment/security/): query listeners require authentication/TLS or a protected reverse proxy; the query gRPC listener must also be private/protected; tenant headers are not authentication.
 - [Jaeger threat model](https://github.com/jaegertracing/jaeger/blob/main/docs/security/threat-model.md): query authentication and tenant-header limitations.
+- [Grafana Tempo multi-tenancy](https://grafana.com/docs/tempo/latest/operations/manage-advanced-systems/multitenancy/): X-Scope-OrgID is used for scoped writes and reads.
+- [Grafana Tempo authentication](https://grafana.com/docs/tempo/latest/operations/authentication/): Tempo has no built-in authentication layer and expects a trusted authenticating reverse proxy to populate X-Scope-OrgID.
+- [Grafana Tempo cross-tenant query federation](https://grafana.com/docs/tempo/latest/operations/manage-advanced-systems/cross_tenant_query/): multiple tenant IDs in X-Scope-OrgID can request cross-tenant results; do not expose this on the ACP query route.
 
 ## 10. Explicit non-claims
 
