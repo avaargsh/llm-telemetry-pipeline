@@ -168,3 +168,10 @@ grafana-live-smoke:
 # Disposable two-scope Compose demo, pinned Runtime source and mTLS readback.
 trace-query-demo:
 	bash scripts/trace-query-lab/tenant_lab.sh
+
+.PHONY: m15-trace-authz-tests
+
+# Unit tests run everywhere; PostgreSQL integration requires TEST_POSTGRES_DSN
+# against a disposable database with migrations 001-011 applied.
+m15-trace-authz-tests:
+	go test -count=1 -v ./internal/traceauthz
