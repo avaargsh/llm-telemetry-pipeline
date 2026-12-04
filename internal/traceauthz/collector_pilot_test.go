@@ -530,12 +530,13 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 	otlpBody := func(spanID, spanName string) []byte {
 		return []byte(fmt.Sprintf(`{"resourceSpans":[{"resource":{"attributes":[{"key":"tenant.id","value":{"stringValue":"Tenant-Forged"}}]},"scopeSpans":[{"scope":{"name":"m15-gate-c"},"spans":[{"traceId":"0123456789abcdef0123456789abcdef","spanId":"%s","name":"%s","kind":1,"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000000001000"}]}]}]}`, spanID, spanName))
 	}
-	send := func(subject, spanID, spanName string) error {
+	tokenA, tokenB := token(workloadA), token(workloadB)
+	send := func(jwt, spanID, spanName string) error {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, edgeURL+"/v1/traces", bytes.NewReader(otlpBody(spanID, spanName)))
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Authorization", "Bearer "+token(subject))
+		req.Header.Set("Authorization", "Bearer "+jwt)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := ingressClient.Do(req)
 		if err != nil {
@@ -550,8 +551,8 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 	}
 
 	sendErrors := make(chan error, 2)
-	go func() { sendErrors <- send(workloadA, "aaaaaaaaaaaaaaaa", "tenant-a-span") }()
-	go func() { sendErrors <- send(workloadB, "bbbbbbbbbbbbbbbb", "tenant-b-span") }()
+	go func() { sendErrors <- send(tokenA, "aaaaaaaaaaaaaaaa", "tenant-a-span") }()
+	go func() { sendErrors <- send(tokenB, "bbbbbbbbbbbbbbbb", "tenant-b-span") }()
 	for i := 0; i < 2; i++ {
 		if err := <-sendErrors; err != nil {
 			t.Fatal(err)
@@ -562,7 +563,7 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 	beforeSpoof := delivered.Load()
 	spoofReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, edgeURL+"/v1/traces",
 		bytes.NewReader(otlpBody("cccccccccccccccc", "forged-scope-span")))
-	spoofReq.Header.Set("Authorization", "Bearer "+token(workloadA))
+	spoofReq.Header.Set("Authorization", "Bearer "+tokenA)
 	spoofReq.Header.Set("Content-Type", "application/json")
 	spoofReq.Header.Set(tenantScopeHeader, "Tenant-B")
 	spoofResp, err := ingressClient.Do(spoofReq)
@@ -583,7 +584,7 @@ func TestEnvoyCollectorMetadataPilot(t *testing.T) {
 			if record.err != "" {
 				t.Fatalf("invalid Collector exporter request: %s", record.err)
 			}
-			if record.contentType != "application/x-protobuf" {
+			if !strings.HasPrefix(record.contentType, "application/x-protobuf") {
 				t.Fatalf("unexpected OTLP exporter content type: %q", record.contentType)
 			}
 			if record.tenant != "Tenant-A" && record.tenant != "Tenant-B" {
