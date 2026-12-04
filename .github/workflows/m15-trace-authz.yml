@@ -103,6 +103,7 @@ jobs:
           grep -F 'PASS PostgreSQL trace administration: atomic audit, revision CAS, privilege boundaries' "$RUNNER_TEMP/trace-authz-test.log"
           grep -F 'PASS private mTLS trace check: peer, claim, route and scope boundary' "$RUNNER_TEMP/trace-authz-test.log"
           grep -F 'PASS PostgreSQL project storage scope: immutable mapping, shared ingest/read identity, least privilege and historical ownership' "$RUNNER_TEMP/trace-authz-test.log"
+          grep -F 'PASS private human trace query: scoped backend, metadata projection and final authorization recheck' "$RUNNER_TEMP/trace-authz-test.log"
       - name: Pull observed official Envoy v1.40.1 digest
         env:
           ENVOY_IMAGE: envoyproxy/envoy@sha256:713bb146f1a7c97ebc70e13d259f77ff36f2c5d00f3145677816af5af9bd1530
