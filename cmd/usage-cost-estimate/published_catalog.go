@@ -27,11 +27,9 @@ func runPublishedCatalog(fromText, toText string, out io.Writer) error {
 	if fromText == "" || toText == "" {
 		return errors.New("published catalog mode requires --from and --to")
 	}
-	from, fromErr := time.Parse(time.RFC3339Nano, fromText)
-	to, toErr := time.Parse(time.RFC3339Nano, toText)
-	if fromErr != nil || toErr != nil || from.IsZero() || to.IsZero() ||
-		from.Year() < 1 || from.Year() > 9999 || to.Year() < 1 || to.Year() > 9999 ||
-		from.Nanosecond()%1000 != 0 || to.Nanosecond()%1000 != 0 ||
+	from, fromErr := finops.ParsePublishedInstant(fromText)
+	to, toErr := finops.ParsePublishedInstant(toText)
+	if fromErr != nil || toErr != nil ||
 		!from.Before(to) || to.Sub(from) > ledger.MaxUsageWindow {
 		return errors.New("invalid published catalog time window")
 	}

@@ -55,6 +55,9 @@ func TestPublishedCostQueryValidation(t *testing.T) {
 		{"duplicate", "GET", publishedPath+"&from=2026-11-21T00:00:00Z", credential.Token, 400},
 		{"bad-time", "GET", "/v1/usage-cost/published?from=bad&to=2026-11-21T01:00:00Z", credential.Token, 400},
 		{"submicrosecond", "GET", "/v1/usage-cost/published?from=2026-11-21T00:00:00.000000001Z&to=2026-11-21T01:00:00Z", credential.Token, 400},
+		{"utc-year-underflow", "GET", "/v1/usage-cost/published?from=0001-01-01T00:30:00%2B01:00&to=0001-01-01T01:30:00%2B01:00", credential.Token, 400},
+		{"utc-year-overflow", "GET", "/v1/usage-cost/published?from=9999-12-31T22:30:00-01:00&to=9999-12-31T23:30:00-01:00", credential.Token, 400},
+		{"truncated-fraction", "GET", "/v1/usage-cost/published?from=2026-11-21T00:00:00.0000000001Z&to=2026-11-21T01:00:00Z", credential.Token, 400},
 		{"too-long", "GET", "/v1/usage-cost/published?from=2026-11-21T00:00:00Z&to=2027-01-01T00:00:00Z", credential.Token, 400},
 		{"long-query", "GET", publishedPath+"&x="+strings.Repeat("a",512), credential.Token, 400},
 	}{

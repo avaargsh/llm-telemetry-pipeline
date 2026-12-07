@@ -47,10 +47,9 @@ func (h *publishedCostQueryHandler) ServeHTTP(w http.ResponseWriter,r *http.Requ
 	if len(r.URL.RawQuery)>512||r.ContentLength!=0||len(r.TransferEncoding)!=0 {writeError(w,400,"invalid_cost_window");return}
 	q,err:=url.ParseQuery(r.URL.RawQuery)
 	if err!=nil||len(q)!=2||len(q["from"])!=1||len(q["to"])!=1 {writeError(w,400,"invalid_cost_window");return}
-	from,fromErr:=time.Parse(time.RFC3339Nano,q.Get("from"))
-	to,toErr:=time.Parse(time.RFC3339Nano,q.Get("to"))
-	if fromErr!=nil||toErr!=nil||from.IsZero()||to.IsZero()||from.Year()<1||from.Year()>9999||to.Year()<1||to.Year()>9999||
-		from.Nanosecond()%1000!=0||to.Nanosecond()%1000!=0||!from.Before(to)||to.Sub(from)>ledger.MaxUsageWindow {
+	from,fromErr:=finops.ParsePublishedInstant(q.Get("from"))
+	to,toErr:=finops.ParsePublishedInstant(q.Get("to"))
+	if fromErr!=nil||toErr!=nil||!from.Before(to)||to.Sub(from)>ledger.MaxUsageWindow {
 		writeError(w,400,"invalid_cost_window");return
 	}
 	ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second)
