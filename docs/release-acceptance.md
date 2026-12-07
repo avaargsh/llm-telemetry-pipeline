@@ -1,0 +1,65 @@
+# Product release acceptance
+
+This is a release-review input, not a deployment or approval record.
+Update it as part of a meaningful product convergence review. Changes
+activate the additional path-filtered regression workflows listed below
+on pull requests, in addition to the normal source-triggered checks.
+
+## Current product convergence scope
+
+Integration V3 unifies the M15 trace authorization and structural privacy
+candidate, the PostgreSQL-authoritative usage ledger and immutable tariff
+catalog, and the default-disabled published-cost API and scoped read-only
+consumer. The source stack is preserved through a history-preserving
+master-target PR (#144). Earlier integration #137 and component PRs are
+evidence for their own tested revisions, not proof for a newer candidate.
+
+- PostgreSQL Ledger/Outbox owns accepted token usage. Kafka and ClickHouse
+  support at-least-once delivery and analytics, not billing authority.
+- Historical cost is an estimate with immutable tariff publication evidence,
+  not an invoice. No missing-data or revoked-scope result is treated as zero.
+- Existing usage API routes remain compatible. Published cost stays opt-in.
+- No new production exposure, ACP/Grafana cost deployment, or production
+  trace privacy claim is authorized by this release review.
+
+## Full regression scope
+
+Use the normal exact-head workflow set plus the five release-review
+path-filtered checks:
+
+| Workflow | Purpose |
+| --- | --- |
+| general-trace-backend-query-lab | Isolated trace storage and query |
+| m14-grafana-live-acceptance | Kafka/Prometheus/Grafana integration |
+| m15-trace-authz-postgres | Scoped trace authorization and privacy regression |
+| m11-real-collector-receiver-fault-injection | Real Collector/receiver reliability |
+| m3b-kraft-recovery-repeated-evidence | Repeated KRaft recovery evidence |
+
+The current V3 baseline expects at least the 27 workflows from #137,
+including the normal Go vet/race/build and vulnerability checks. This is
+a release-specific baseline, not a claim that every optional experimental
+workflow runs for every release. Inspect each actual workflow and all jobs;
+a skipped, missing, queued, cancelled, stale or failed run is not a pass.
+If a workflow is absent, inspect its trigger and use an authorized manual
+dispatch if available, verifying the exact candidate checkout. Do not use
+empty commits or repeated metadata edits merely to force scheduling.
+
+## Merge and cleanup checklist
+
+- [ ] Record the exact candidate and master SHAs, verify the cumulative
+      source ancestry and resolve any conflicts.
+- [ ] Verify the complete V3 regression matrix on that candidate, including
+      real PostgreSQL published CLI, HTTP Handler, default-disabled/opt-in
+      Runtime and governed consumer acceptance markers; no silent skip.
+- [ ] Confirm #133 effective master protection, required check contexts
+      and the maintainer's explicit review policy. Keep release hold until
+      these conditions are satisfied.
+- [ ] Merge through the reviewed PR preserving history, with expected
+      candidate SHA. Recheck master and required post-merge checks.
+- [ ] Verify every superseded source head is an ancestor of master before
+      closing its PR. Keep historical migrations, fault tests and evidence.
+- [ ] Treat production deployment, live pre-storage privacy proof (#119),
+      production reliability targets and license/provenance review (#26)
+      as separate gates.
+
+No checkbox is marked complete for the new candidate in advance.

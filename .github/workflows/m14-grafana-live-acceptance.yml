@@ -2,6 +2,7 @@ name: m14-grafana-live-acceptance
 on:
   pull_request:
     paths:
+      - "docs/release-acceptance.md"
       - ".github/workflows/m14-grafana-live-acceptance.yml"
       - "deployments/docker-compose.yml"
       - "deployments/docker-compose-observability.yml"
@@ -13,6 +14,8 @@ on:
       - "internal/lagrisk/**"
       - "scripts/fixtures/m4-alert-fixture.go"
       - "scripts/m14-grafana-live-smoke.sh"
+      - "scripts/grafana-dashboard-ready.sh"
+      - "scripts/test_grafana_dashboard_ready.sh"
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
@@ -32,5 +35,9 @@ jobs:
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Verify bounded dashboard readiness regression
+        run: |
+          bash -n scripts/grafana-dashboard-ready.sh scripts/test_grafana_dashboard_ready.sh scripts/m14-grafana-live-smoke.sh
+          bash scripts/test_grafana_dashboard_ready.sh scripts/grafana-dashboard-ready.sh
       - name: Verify live Kafka metrics through provisioned Grafana dashboard
         run: bash scripts/m14-grafana-live-smoke.sh

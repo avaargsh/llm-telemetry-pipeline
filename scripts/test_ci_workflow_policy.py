@@ -86,5 +86,28 @@ class ExactCheckoutTests(unittest.TestCase):
                 self.assertEqual(count, assertions)
 
 
+class ReleaseAcceptanceTriggerTests(unittest.TestCase):
+    def test_full_release_path_triggers_integration_workflows(self):
+        root = Path(__file__).resolve().parent.parent / '.github' / 'workflows'
+        for name in (
+            'general-trace-query.yml',
+            'm14-grafana-live-acceptance.yml',
+            'm15-trace-authz.yml',
+            'm11-collector-fault.yml',
+            'm3b-ha-recovery-repeat.yml',
+        ):
+            with self.subTest(workflow=name):
+                source = (root / name).read_text(encoding='utf-8')
+                _, marker, tail = source.partition('\n  pull_request:\n')
+                self.assertTrue(marker)
+                pr_lines = []
+                for line in tail.splitlines():
+                    if line and not line.startswith('    '):
+                        break
+                    pr_lines.append(line)
+                self.assertIn('    paths:', pr_lines)
+                self.assertEqual(pr_lines.count('      - "docs/release-acceptance.md"'), 1)
+
+
 if __name__ == '__main__':
     unittest.main()

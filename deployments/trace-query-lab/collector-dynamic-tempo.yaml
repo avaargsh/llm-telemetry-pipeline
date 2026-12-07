@@ -1,0 +1,61 @@
+# Gate C candidate only. Private ingress from the authenticated Envoy edge.
+# The tenant value is trusted request metadata inserted by ext_authz, never a
+# span/resource attribute. The internal HTTP Tempo hop is disposable-lab only;
+# production must use authenticated TLS/mTLS and private network policy.
+extensions:
+  bearertokenauth:
+    token: "${env:LAB_INGEST_TOKEN}"
+  headers_setter:
+    headers:
+      - action: upsert
+        key: X-Scope-OrgID
+        from_context: x-ltp-tenant-id
+
+receivers:
+  otlp/dynamic:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        include_metadata: true
+        tls:
+          cert_file: /lab/tls/collector.crt
+          key_file: /lab/tls/collector.key
+        auth:
+          authenticator: bearertokenauth
+      http:
+        endpoint: 0.0.0.0:4318
+        include_metadata: true
+        tls:
+          cert_file: /lab/tls/collector.crt
+          key_file: /lab/tls/collector.key
+        auth:
+          authenticator: bearertokenauth
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  batch/tenant:
+    timeout: 200ms
+    send_batch_size: 256
+    metadata_keys:
+      - x-ltp-tenant-id
+    metadata_cardinality_limit: 2
+
+exporters:
+  otlphttp/tempo:
+    endpoint: http://tempo:4318
+    auth:
+      authenticator: headers_setter
+    sending_queue:
+      enabled: false
+    retry_on_failure:
+      enabled: false
+
+service:
+  extensions: [bearertokenauth, headers_setter]
+  pipelines:
+    traces:
+      receivers: [otlp/dynamic]
+      processors: [memory_limiter, batch/tenant]
+      exporters: [otlphttp/tempo]

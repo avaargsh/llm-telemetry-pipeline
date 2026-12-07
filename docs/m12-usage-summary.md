@@ -222,3 +222,27 @@ revocation and reassignment on a reused pool. The HTTP contract regression
 tests independently require a redacted 503 and no-store response for all
 three endpoints. These tests must pass before claiming the deployment
 boundary is verified.
+
+## M13.10: opt-in published catalog cost query (candidate)
+
+The existing runtime can explicitly enable the read-only cost route with
+`go run ./cmd/usage-query-api --enable-published-cost`. The flag defaults
+to false: the cost path returns 404 and the three existing usage routes
+are unchanged. No new listener is created. Existing loopback defaults,
+remote TLS requirements, query credential and scoped database login apply.
+Apply the published tariff catalog migrations and provision the dedicated
+reader using the existing administrator-controlled procedure before testing.
+
+`GET /v1/usage-cost/published?from=2026-11-21T00:00:00Z&to=2026-11-21T01:00:00Z`
+
+Both bounds must be strict RFC3339, with at most nine fractional digits
+and exact microsecond alignment after UTC conversion. Query windows are
+half-open, at most 31 days. Cost responses contain exact decimal strings,
+published version/fingerprint and interval evidence. Missing catalog
+coverage or revoked scope returns a redacted 503, never a partial estimate.
+The cost handler admits two concurrent requests and rejects excess work
+with 503; the five-second context deadline and 1 MiB serialized output
+limit do not establish a production latency or memory SLO. Do not use
+estimated cost as invoice authority. No new deployment is performed by
+this change. Validate the opt-in and disabled runtime binary against a
+real disposable PostgreSQL fixture before claiming runtime acceptance.
