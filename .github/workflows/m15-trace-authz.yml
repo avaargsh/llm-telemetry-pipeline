@@ -109,6 +109,188 @@ jobs:
           grep -F 'PASS private trace HTTP boundary: dedicated mTLS peer, strict request and response, no client scope' "$RUNNER_TEMP/trace-authz-test.log"
           grep -F -- '--- PASS: TestPrivateTraceIngestMTLSProjection (' "$RUNNER_TEMP/trace-authz-test.log"
           go test -race -count=1 -v ./internal/traceprivacy
+      - name: Bounded structural privacy fuzz regression
+        run: |
+          set -euo pipefail
+          go test -count=1 -run '^
+      - name: Pull observed official Envoy v1.40.1 digest
+        env:
+          ENVOY_IMAGE: envoyproxy/envoy@sha256:713bb146f1a7c97ebc70e13d259f77ff36f2c5d00f3145677816af5af9bd1530
+        run: |
+          set -euo pipefail
+          docker pull "$ENVOY_IMAGE"
+          docker image inspect --format '{{json .RepoDigests}}' "$ENVOY_IMAGE"
+          printf 'TRACE_AUTHZ_ENVOY_IMAGE=%s\n' "$ENVOY_IMAGE" >> "$GITHUB_ENV"
+      - name: Real Envoy JWT and mTLS to PostgreSQL pilot
+        env:
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyTraceAuthorizationPilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-envoy-test.log"
+          grep -F 'PASS real Envoy JWT + mTLS + PostgreSQL scope and fail-closed pilot' "$RUNNER_TEMP/trace-envoy-test.log"
+      - name: Validate pinned dynamic Collector tenant propagation config
+        env:
+          COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          LAB_INGEST_TOKEN: disposable-collector-ingest-token
+        run: |
+          set -euo pipefail
+          docker pull "$COLLECTOR_IMAGE"
+          docker run --rm "$COLLECTOR_IMAGE" components | tee "$RUNNER_TEMP/m15-collector-components.txt"
+          grep -F 'headers_setter' "$RUNNER_TEMP/m15-collector-components.txt"
+          grep -F 'otlphttp' "$RUNNER_TEMP/m15-collector-components.txt"
+          mkdir -p "$RUNNER_TEMP/m15-collector-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=collector.fixture" \
+            -keyout "$RUNNER_TEMP/m15-collector-tls/collector.key" \
+            -out "$RUNNER_TEMP/m15-collector-tls/collector.crt"
+          docker run --rm -e LAB_INGEST_TOKEN \
+            -v "$PWD/deployments/trace-query-lab/collector-dynamic-tempo.yaml:/tmp/collector.yaml:ro" \
+            -v "$RUNNER_TEMP/m15-collector-tls:/lab/tls:ro" \
+            "$COLLECTOR_IMAGE" validate --config=/tmp/collector.yaml
+          grep -F 'from_context: x-ltp-tenant-id' deployments/trace-query-lab/collector-dynamic-tempo.yaml
+          if grep -Eq 'default_value|tenant\.id|baggage' deployments/trace-query-lab/collector-dynamic-tempo.yaml; then
+            echo 'dynamic Collector config contains an unsafe tenant fallback or payload-derived scope'
+            exit 1
+          fi
+      - name: Real Envoy HTTP/2 OTLP/HTTP plus gRPC and Collector metadata partition pilot
+        env:
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
+          test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
+          go test -race -count=1 -v -run TestEnvoyCollectorMetadataPilot ./internal/traceauthz | tee "$RUNNER_TEMP/trace-collector-test.log"
+          grep -F 'PASS Envoy HTTP/2 OTLP/HTTP + gRPC -> mTLS Collector -> metadata-partitioned headers_setter scope export' "$RUNNER_TEMP/trace-collector-test.log"
+      - name: Real Tempo scoped trace storage and container replacement pilot
+        env:
+          TEMPO_TEST_TAG: grafana/tempo@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          docker pull "$TEMPO_TEST_TAG"
+          TRACE_AUTHZ_TEMPO_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' "$TEMPO_TEST_TAG")"
+          [[ "$TRACE_AUTHZ_TEMPO_IMAGE" =~ ^grafana/tempo@sha256:[a-f0-9]{64}$ ]]
+          export TRACE_AUTHZ_TEMPO_IMAGE
+          printf 'Tempo lab image: %s\n' "$TRACE_AUTHZ_TEMPO_IMAGE"
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE" && test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyCollectorTempoStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-tempo-test.log"
+          grep -F 'PASS Tempo same-Trace-ID scoped readback:' "$RUNNER_TEMP/trace-tempo-test.log"
+          grep -F 'PASS Tempo container replacement with retained local storage:' "$RUNNER_TEMP/trace-tempo-test.log"
+      - name: Real same-tenant cross-project Tempo storage pilot
+        env:
+          TRACE_AUTHZ_TEMPO_IMAGE: grafana/tempo@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_ADMIN_DSN: postgres://telemetry:localdev-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyCollectorProjectStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS same-tenant cross-project Tempo readback:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS project human private mTLS authorization:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS same-tenant project storage replacement:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS live PostgreSQL + Tempo private query:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS real Envoy human JWT query gateway:' "$RUNNER_TEMP/trace-project-test.log"
+      - name: Stop disposable PostgreSQL fixture
+        if: always()
+        run: docker compose -f deployments/docker-compose.yml down -v
+ -fuzz '^FuzzProjectJSON
+      - name: Pull observed official Envoy v1.40.1 digest
+        env:
+          ENVOY_IMAGE: envoyproxy/envoy@sha256:713bb146f1a7c97ebc70e13d259f77ff36f2c5d00f3145677816af5af9bd1530
+        run: |
+          set -euo pipefail
+          docker pull "$ENVOY_IMAGE"
+          docker image inspect --format '{{json .RepoDigests}}' "$ENVOY_IMAGE"
+          printf 'TRACE_AUTHZ_ENVOY_IMAGE=%s\n' "$ENVOY_IMAGE" >> "$GITHUB_ENV"
+      - name: Real Envoy JWT and mTLS to PostgreSQL pilot
+        env:
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyTraceAuthorizationPilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-envoy-test.log"
+          grep -F 'PASS real Envoy JWT + mTLS + PostgreSQL scope and fail-closed pilot' "$RUNNER_TEMP/trace-envoy-test.log"
+      - name: Validate pinned dynamic Collector tenant propagation config
+        env:
+          COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          LAB_INGEST_TOKEN: disposable-collector-ingest-token
+        run: |
+          set -euo pipefail
+          docker pull "$COLLECTOR_IMAGE"
+          docker run --rm "$COLLECTOR_IMAGE" components | tee "$RUNNER_TEMP/m15-collector-components.txt"
+          grep -F 'headers_setter' "$RUNNER_TEMP/m15-collector-components.txt"
+          grep -F 'otlphttp' "$RUNNER_TEMP/m15-collector-components.txt"
+          mkdir -p "$RUNNER_TEMP/m15-collector-tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=collector.fixture" \
+            -keyout "$RUNNER_TEMP/m15-collector-tls/collector.key" \
+            -out "$RUNNER_TEMP/m15-collector-tls/collector.crt"
+          docker run --rm -e LAB_INGEST_TOKEN \
+            -v "$PWD/deployments/trace-query-lab/collector-dynamic-tempo.yaml:/tmp/collector.yaml:ro" \
+            -v "$RUNNER_TEMP/m15-collector-tls:/lab/tls:ro" \
+            "$COLLECTOR_IMAGE" validate --config=/tmp/collector.yaml
+          grep -F 'from_context: x-ltp-tenant-id' deployments/trace-query-lab/collector-dynamic-tempo.yaml
+          if grep -Eq 'default_value|tenant\.id|baggage' deployments/trace-query-lab/collector-dynamic-tempo.yaml; then
+            echo 'dynamic Collector config contains an unsafe tenant fallback or payload-derived scope'
+            exit 1
+          fi
+      - name: Real Envoy HTTP/2 OTLP/HTTP plus gRPC and Collector metadata partition pilot
+        env:
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
+          test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
+          go test -race -count=1 -v -run TestEnvoyCollectorMetadataPilot ./internal/traceauthz | tee "$RUNNER_TEMP/trace-collector-test.log"
+          grep -F 'PASS Envoy HTTP/2 OTLP/HTTP + gRPC -> mTLS Collector -> metadata-partitioned headers_setter scope export' "$RUNNER_TEMP/trace-collector-test.log"
+      - name: Real Tempo scoped trace storage and container replacement pilot
+        env:
+          TEMPO_TEST_TAG: grafana/tempo@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          docker pull "$TEMPO_TEST_TAG"
+          TRACE_AUTHZ_TEMPO_IMAGE="$(docker image inspect --format '{{index .RepoDigests 0}}' "$TEMPO_TEST_TAG")"
+          [[ "$TRACE_AUTHZ_TEMPO_IMAGE" =~ ^grafana/tempo@sha256:[a-f0-9]{64}$ ]]
+          export TRACE_AUTHZ_TEMPO_IMAGE
+          printf 'Tempo lab image: %s\n' "$TRACE_AUTHZ_TEMPO_IMAGE"
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE" && test -n "$TRACE_AUTHZ_COLLECTOR_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyCollectorTempoStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-tempo-test.log"
+          grep -F 'PASS Tempo same-Trace-ID scoped readback:' "$RUNNER_TEMP/trace-tempo-test.log"
+          grep -F 'PASS Tempo container replacement with retained local storage:' "$RUNNER_TEMP/trace-tempo-test.log"
+      - name: Real same-tenant cross-project Tempo storage pilot
+        env:
+          TRACE_AUTHZ_TEMPO_IMAGE: grafana/tempo@sha256:0ef775495967cd5d7a6b2e146b6ea695d624803c8db8349fb8ce4164f719f9b7
+          TRACE_AUTHZ_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          TRACE_AUTHZ_TEST_ADMIN_DSN: postgres://telemetry:localdev-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_OPERATOR_DSN: postgres://trace_authz_ci_operator:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+          TRACE_AUTHZ_TEST_READER_DSN: postgres://trace_authz_ci_reader:disposable-ci-only@127.0.0.1:15432/telemetry?sslmode=disable
+        run: |
+          set -euo pipefail
+          test -n "$TRACE_AUTHZ_ENVOY_IMAGE"
+          go test -race -count=1 -v -run '^TestEnvoyCollectorProjectStoragePilot$' ./internal/traceauthz | tee "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS same-tenant cross-project Tempo readback:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS project human private mTLS authorization:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS same-tenant project storage replacement:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS live PostgreSQL + Tempo private query:' "$RUNNER_TEMP/trace-project-test.log"
+          grep -F 'PASS real Envoy human JWT query gateway:' "$RUNNER_TEMP/trace-project-test.log"
+      - name: Stop disposable PostgreSQL fixture
+        if: always()
+        run: docker compose -f deployments/docker-compose.yml down -v
+ -fuzztime=10s -parallel=2 ./internal/traceprivacy | tee "$RUNNER_TEMP/trace-privacy-fuzz.log"
+          grep -F 'fuzz: elapsed:' "$RUNNER_TEMP/trace-privacy-fuzz.log"
+          grep -Fx 'PASS' "$RUNNER_TEMP/trace-privacy-fuzz.log"
       - name: Pull observed official Envoy v1.40.1 digest
         env:
           ENVOY_IMAGE: envoyproxy/envoy@sha256:713bb146f1a7c97ebc70e13d259f77ff36f2c5d00f3145677816af5af9bd1530
