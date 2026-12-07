@@ -81,6 +81,8 @@ static_resources:
           - name: envoy.filters.http.jwt_authn
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+              # Suppress JWT verification details in public denial bodies.
+              strip_failure_response: true
               providers:
                 human:
                   issuer: https://m15-edge.example.test
@@ -256,6 +258,12 @@ func verifyEnvoyHumanQueryGateway(t *testing.T, tempo *tempoStoragePilot, projec
 			for _,h:=range []string{storageScopeHeader,tenantScopeHeader,projectScopeHeader,revisionScopeHeader,verifiedIssuerHeader,verifiedSubjectHeader}{
 				if len(resp.Header.Values(h))!=0{t.Fatal("scope or identity escaped query gateway")}
 			}
+			switch label {
+			case "wrong-audience", "wrong-audience-with-spoof", "wrong-signature", "expired", "missing-token":
+				if len(body) != 0 || resp.Header.Get("WWW-Authenticate") != "" {
+					t.Fatal("JWT rejection exposed diagnostic response content")
+				}
+			}
 			if summary!=""&&(string(body)!=summary+"\n"||resp.Header.Get("Cache-Control")!="no-store"){t.Fatal("unexpected exact metadata response")}
 		})
 	}
@@ -265,7 +273,10 @@ func verifyEnvoyHumanQueryGateway(t *testing.T, tempo *tempoStoragePilot, projec
 	check("authorized-exclusive","GET",ra,valid(a),nil,200,1,2,ok)
 	check("other-project-not-found","GET",rb,valid(b),nil,404,1,2,missing)
 	check("cross-project","GET",ra,valid(b),nil,403,1,1,deny)
-	check("wrong-audience","GET",ra,token(key,a,"ltp-trace-ingest",edgeIssuer,now+300),nil,401,0,0,"")
+	// Envoy v1.40.1 jwt_authn/filter.cc maps JwtAudienceNotAllowed to 403;
+	// all other verification failures below remain 401. Require zero downstream calls.
+	check("wrong-audience","GET",ra,token(key,a,"ltp-trace-ingest",edgeIssuer,now+300),nil,http.StatusForbidden,0,0,"")
+	check("wrong-audience-with-spoof","GET",ra,token(key,a,"ltp-trace-ingest",edgeIssuer,now+300),http.Header{verifiedIssuerHeader:{edgeIssuer},verifiedSubjectHeader:{a}},http.StatusForbidden,0,0,"")
 	check("wrong-signature","GET",ra,token(other,a,"ltp-trace-query",edgeIssuer,now+300),nil,401,0,0,"")
 	check("expired","GET",ra,token(key,a,"ltp-trace-query",edgeIssuer,now-120),nil,401,0,0,"")
 	check("missing-token","GET",ra,"",nil,401,0,0,"")
