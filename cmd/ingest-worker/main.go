@@ -41,8 +41,9 @@ func run()error{
     endpoint:=flag.String("clickhouse","http://localhost:18123","ClickHouse HTTP endpoint")
     db:=flag.String("database","telemetry","ClickHouse database")
     user:=flag.String("user","telemetry","ClickHouse user")
-    password:=flag.String("password","localdev-only","local development password")
+    password:=flag.String("password",defaultClickHousePassword(),"ClickHouse password (or CLICKHOUSE_PASSWORD)")
     flag.Parse()
+    if strings.TrimSpace(*password)==""{return errors.New("CLICKHOUSE_PASSWORD or --password is required")}
     if *batchSize<1||*batchSize>10000||*fetchWait<=0||*group==""||
        *dlqTopic==""||*topic==""||*brokers==""{
         return errors.New("invalid batch/idle/group/topic/DLQ/broker configuration")
