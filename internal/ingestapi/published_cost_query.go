@@ -28,7 +28,7 @@ type publishedCostResponse struct {
 }
 
 // NewPublishedCostQueryHandler is an opt-in, single-project read-only
-// handler. It is not mounted by the usage-query runtime in this slice.
+// handler. The usage-query runtime mounts it only with explicit opt-in.
 // The reader must enforce the authenticated database scope independently.
 func NewPublishedCostQueryHandler(reader finops.CatalogUsageReader, credential Credential) (http.Handler,error) {
 	if reader==nil {return nil,errors.New("catalog usage reader is required")}
