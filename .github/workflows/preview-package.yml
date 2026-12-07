@@ -110,6 +110,10 @@ jobs:
           archive="$out/llm-telemetry-preview.tar.gz"
           tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
             --use-compress-program='gzip -n' -cf "$archive" -C "$out" llm-telemetry-preview
+          archive_repro="$out/llm-telemetry-preview-repro.tar.gz"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            --use-compress-program='gzip -n' -cf "$archive_repro" -C "$out" llm-telemetry-preview
+          cmp "$archive" "$archive_repro"
           archive_sha="$(sha256sum "$archive" | awk '{print $1}')"
           install_parent="$out/install-parent"
           mkdir -m 700 "$install_parent"
@@ -135,18 +139,29 @@ jobs:
             printf 'go_version=%s\n' "$(go env GOVERSION)"
             printf 'cgo_enabled=0\nGOOS=linux\nGOARCH=amd64\nGOAMD64=v1\n'
             printf 'reproducible_build=7/7\n'
+            printf 'archive_reproducible=yes\n'
             printf 'platform=linux/amd64\n'
             printf 'archive_sha256=%s\n' "$archive_sha"
             sha256sum "$archive"
             for binary in "$installed"/bin/*; do
               printf '\n--- %s ---\n' "$(basename "$binary")"
-              go version -m "$binary" > "$out/$(basename "$binary").buildinfo"
-              grep -F "build CGO_ENABLED=0" "$out/$(basename "$binary").buildinfo"
-              grep -F "build GOOS=linux" "$out/$(basename "$binary").buildinfo"
-              grep -F "build GOARCH=amd64" "$out/$(basename "$binary").buildinfo"
-              grep -F "build GOAMD64=v1" "$out/$(basename "$binary").buildinfo"
-              file "$binary" | grep -E "ELF 64-bit LSB.*x86-64.*statically linked"
-              cat "$out/$(basename "$binary").buildinfo"
+              info="$out/$(basename "$binary").buildinfo"
+              go version -m "$binary" > "$info"
+              for setting in CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1; do
+                if ! grep -Fq "$setting" "$info"; then
+                  echo "missing Go build setting $setting in $(basename "$binary")"
+                  cat "$info"
+                  exit 1
+                fi
+              done
+              file_info="$(file "$binary")"
+              printf '%s\n' "$file_info"
+              if [[ "$file_info" != *"ELF 64-bit LSB"* || "$file_info" != *"x86-64"* || "$file_info" != *"statically linked"* ]]; then
+                echo "binary is not a static Linux/amd64 ELF: $(basename "$binary")"
+                cat "$info"
+                exit 1
+              fi
+              cat "$info"
             done
           } > "$out/build-evidence.txt"
       - name: Upload unreleased Preview build evidence
