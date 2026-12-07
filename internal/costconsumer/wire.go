@@ -35,7 +35,7 @@ var wireFields = map[wireKind]map[string]wireKind{
 // Canonical UTC timestamps match the producer's time.Time JSON output.
 // No partial evidence or raw response detail is returned on failure.
 func DecodeEvidence(raw []byte,tenant,project string,from,to time.Time)(Evidence,error) {
- if len(raw)==0||len(raw)>MaxEvidenceBytes||!utf8.Valid(raw){return Evidence{},ErrInvalidEvidence}
+ if len(raw)==0||len(raw)>MaxEvidenceBytes||!utf8.Valid(raw)||!validUnicodeEscapes(raw){return Evidence{},ErrInvalidEvidence}
  d:=json.NewDecoder(bytes.NewReader(raw))
  d.UseNumber()
  if !readWire(d,wireEvidence){return Evidence{},ErrInvalidEvidence}
