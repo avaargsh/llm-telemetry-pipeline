@@ -19,6 +19,7 @@ import (
 
 func TestPriceEffectivePeriodsRealLogin(t *testing.T) {
 	admin := tariffCatalogAdminDB(t)
+	cliBin := buildPublishedCatalogCLI(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
@@ -262,6 +263,9 @@ VALUES ($1,$2,'v3',$3,$4,$5,'wrong isolation')`,
 		modelCosts[0].TotalCost != "0.000042000000" {
 		t.Fatal("incorrect boundary event cost")
 	}
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, project, start, end, &cost, "")
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, project, start, end.Add(time.Hour), nil, ledger.ErrCatalogCoverage.Error())
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, "project-b", start, mid, nil, "query database scope readiness failed")
 	if got, err := EstimatePublishedCatalog(ctx, reader, tenant, project, start, end.Add(time.Hour)); !errors.Is(err, ledger.ErrCatalogCoverage) || got.Windows != nil || got.TotalCost != "" {
 		t.Fatal("published cost accepted incomplete coverage")
 	}
@@ -313,6 +317,10 @@ VALUES ($1,$2,'v3',$3,$4,$5,'wrong isolation')`,
 	}
 	if got, err := EstimatePublishedCatalog(ctx, reader, tenant, project, start, end); !errors.Is(err, ledger.ErrUsageQueryScope) || got.Windows != nil || got.TotalCost != "" {
 		t.Fatal("published cost accepted revoked scope")
+	}
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, project, start, end, nil, "query database scope readiness failed")
+	if cliBin != "" {
+		t.Log("PASS real published catalog CLI: exact JSON, coverage gap, scope and revocation")
 	}
 	t.Log("PASS real PostgreSQL published catalog cost: exact boundary, distinct tariffs, scope and revocation")
 }
