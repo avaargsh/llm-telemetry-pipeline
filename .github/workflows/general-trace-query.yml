@@ -2,6 +2,7 @@ name: general-trace-backend-query-lab
 on:
   pull_request:
     paths:
+      - "docs/release-acceptance.md"
       - "deployments/trace-query-lab/**"
       - "scripts/trace-query-lab/**"
       - ".github/workflows/general-trace-query.yml"

@@ -2,6 +2,7 @@ name: m14-grafana-live-acceptance
 on:
   pull_request:
     paths:
+      - "docs/release-acceptance.md"
       - ".github/workflows/m14-grafana-live-acceptance.yml"
       - "deployments/docker-compose.yml"
       - "deployments/docker-compose-observability.yml"

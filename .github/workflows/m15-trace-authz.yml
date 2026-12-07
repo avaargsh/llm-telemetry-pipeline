@@ -2,6 +2,7 @@ name: m15-trace-authz-postgres
 on:
   pull_request:
     paths:
+      - "docs/release-acceptance.md"
       - "internal/traceauthz/**"
       - "internal/traceprivacy/**"
       - "migrations/postgres/**"
