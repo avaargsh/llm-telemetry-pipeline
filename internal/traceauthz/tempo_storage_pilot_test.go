@@ -285,6 +285,7 @@ func TestEnvoyCollectorProjectStoragePilot(t *testing.T) {
 	}
 	t.Log("PASS same-tenant project storage replacement: exact scoped readback without replay")
 	verifyLivePrivateQuery(t, p, project, "after-replacement")
+	verifyEnvoyHumanQueryGateway(t, p, project)
 	t.Log("PASS live PostgreSQL + Tempo private query: project-exclusive trace, final authorization and retained storage")
 }
 
