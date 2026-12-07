@@ -1,0 +1,39 @@
+# Disposable tenant-scoped fixture. A dedicated client CA is the query boundary.
+service:
+  extensions: [jaeger_storage, jaeger_query]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [jaeger_storage_exporter]
+extensions:
+  jaeger_storage:
+    backends:
+      lab:
+        badger:
+          directories:
+            keys: /lab/data/keys
+            values: /lab/data/values
+          ephemeral: false
+          consistency: true
+          ttl:
+            spans: 24h
+  jaeger_query:
+    storage:
+      traces: lab
+    enable_tracing: false
+    http:
+      endpoint: 0.0.0.0:16686
+      tls:
+        cert_file: /lab/tls/server.pem
+        key_file: /lab/tls/server.key
+        client_ca_file: /lab/tls/client-ca.pem
+    grpc:
+      endpoint: 127.0.0.1:16685
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: lab

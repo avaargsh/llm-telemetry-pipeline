@@ -1,0 +1,140 @@
+name: general-trace-backend-query-lab
+on:
+  pull_request:
+    paths:
+      - "deployments/trace-query-lab/**"
+      - "scripts/trace-query-lab/**"
+      - ".github/workflows/general-trace-query.yml"
+      - "docs/general-trace-query-lab.md"
+  push:
+    branches: [master]
+    paths:
+      - "deployments/trace-query-lab/**"
+      - "scripts/trace-query-lab/**"
+      - ".github/workflows/general-trace-query.yml"
+      - "docs/general-trace-query-lab.md"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  query-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact tested HEAD
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+      - name: Verify offline query evidence contracts
+        run: python3 -m unittest discover -s scripts/trace-query-lab -p 'test_verify_*.py' -v
+      - name: Fetch pinned public Runtime source without repository credentials
+        run: |
+          set -euo pipefail
+          RUNTIME_SHA="$(cat scripts/trace-query-lab/runtime-source.sha)"
+          [[ "$RUNTIME_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf 'RUNTIME_SHA=%s\n' "$RUNTIME_SHA" >> "$GITHUB_ENV"
+          git init runtime-source
+          git -C runtime-source fetch --depth=1 https://github.com/avaargsh/agent-runtime.git "$RUNTIME_SHA"
+          git -C runtime-source checkout --detach FETCH_HEAD
+          test "$(git -C runtime-source rev-parse HEAD)" = "$RUNTIME_SHA"
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: runtime-source/go.sum
+      - name: Verify exact source and start disposable trace stack
+        run: |
+          set -euo pipefail
+          test "$(git -C runtime-source rev-parse HEAD)" = "$RUNTIME_SHA"
+          test "$(go env GOVERSION)" = "go1.26.11"
+          lab="$RUNNER_TEMP/general-trace-lab"
+          mkdir -p "$lab/tls"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
+            -addext subjectAltName=IP:127.0.0.1 -keyout "$lab/tls/key.pem" -out "$lab/tls/cert.pem"
+          chmod 600 "$lab/tls/key.pem"
+          docker network create trace-query-lab
+          docker pull cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+          docker pull otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          docker image inspect --format '{{json .RepoDigests}}' cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+          mkdir -p "$lab/data/keys" "$lab/data/values"
+          docker run -d --name trace-query-jaeger --network trace-query-lab --network-alias jaeger \
+            --user "$(id -u):$(id -g)" -p 127.0.0.1:16686:16686 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/deployments/trace-query-lab/jaeger-badger.yaml:/lab/jaeger.yaml:ro" \
+            -v "$lab/data:/lab/data:rw" cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e --config=/lab/jaeger.yaml
+          docker run -d --name trace-query-collector --network trace-query-lab \
+            -p 127.0.0.1:4317:4317 -p 127.0.0.1:13133:13133 \
+            --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges --read-only \
+            -v "$PWD/deployments/trace-query-lab/collector.yaml:/etc/otelcol-contrib/config.yaml:ro" \
+            -v "$lab/tls:/lab/tls:ro" otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917 \
+            --config=/etc/otelcol-contrib/config.yaml
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:13133/ >/dev/null && curl -fsS http://127.0.0.1:16686/api/v3/services >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Actual Runtime exporter and Activity retry to Jaeger
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/general-trace-lab"
+          cp scripts/trace-query-lab/runtime_retry_test.go.txt runtime-source/internal/workflows/telemetry_query_lab_test.go
+          cd runtime-source
+          go mod verify
+          export RUNTIME_COLLECTOR_LAB_ENDPOINT=127.0.0.1:4317
+          export RUNTIME_COLLECTOR_LAB_CA="$lab/tls/cert.pem"
+          go test -race -count=1 -v -run '^TestRuntimeRealCollectorLab$' ./internal/tracecontext | tee "$lab/admission.log"
+          go test -race -count=1 -v -run '^TestTelemetryBackendRetryQueryLab$' ./internal/workflows | tee "$lab/retry.log"
+          git diff --exit-code
+      - name: Query exact trace and verify independent readback
+        run: python3 scripts/trace-query-lab/verify_query.py "$RUNNER_TEMP/general-trace-lab/admission.log" "$RUNNER_TEMP/general-trace-lab/retry.log"
+      - name: Replace Jaeger container and read back without replay
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/general-trace-lab"
+          old_id="$(docker inspect --format '{{.Id}}' trace-query-jaeger)"
+          docker stop trace-query-jaeger
+          docker rm trace-query-jaeger
+          test -n "$(find "$lab/data" -type f -print -quit)"
+          docker run -d --name trace-query-jaeger --network trace-query-lab --network-alias jaeger \
+            --user "$(id -u):$(id -g)" -p 127.0.0.1:16686:16686 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/deployments/trace-query-lab/jaeger-badger.yaml:/lab/jaeger.yaml:ro" \
+            -v "$lab/data:/lab/data:rw" cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e --config=/lab/jaeger.yaml
+          new_id="$(docker inspect --format '{{.Id}}' trace-query-jaeger)"
+          test "$old_id" != "$new_id"
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:16686/api/v3/services >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:16686/api/v3/services >/dev/null
+          python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry.log"
+          echo "PASS original trace IDs after Jaeger container replacement without replay"
+      - name: Verify new trace writes after replacement
+        run: |
+          set -euo pipefail
+          lab="$RUNNER_TEMP/general-trace-lab"
+          cd runtime-source
+          RUNTIME_COLLECTOR_LAB_CA="$lab/tls/cert.pem" RUNTIME_QUERY_LAB_TRACE_ID=9bf92f3577b34da6a3ce929d0e0e4736 \
+            go test -race -count=1 -v -run '^TestTelemetryBackendRetryQueryLab$' ./internal/workflows | tee "$lab/retry-after.log"
+          cd ..
+          RUNTIME_QUERY_LAB_TRACE_ID=9bf92f3577b34da6a3ce929d0e0e4736 \
+            python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry-after.log"
+          python3 scripts/trace-query-lab/verify_query.py "$lab/admission.log" "$lab/retry.log"
+      - name: Two independent tenant trust domains and query isolation
+        env:
+          TRACE_LAB_RUNTIME_SOURCE: ${{ github.workspace }}/runtime-source
+        run: make trace-query-demo
+      - name: Teardown isolated lab
+        if: always()
+        run: |
+          docker rm -f trace-query-collector trace-query-jaeger || true
+          docker network rm trace-query-lab || true
+          rm -rf "$RUNNER_TEMP/general-trace-lab"

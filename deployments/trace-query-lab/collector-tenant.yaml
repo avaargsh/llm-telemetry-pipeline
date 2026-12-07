@@ -1,0 +1,29 @@
+# Static tenant route, never derived from span attributes.
+extensions:
+  bearertokenauth:
+    token: "${env:LAB_INGEST_TOKEN}"
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        tls:
+          cert_file: /lab/tls/server.pem
+          key_file: /lab/tls/server.key
+        auth:
+          authenticator: bearertokenauth
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+    sending_queue:
+      enabled: false
+    retry_on_failure:
+      enabled: false
+service:
+  extensions: [bearertokenauth]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp/jaeger]
