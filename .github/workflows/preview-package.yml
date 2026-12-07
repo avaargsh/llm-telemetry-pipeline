@@ -1,0 +1,137 @@
+name: preview-package
+on:
+  pull_request:
+    branches: [master, feat/m13-11-governed-cost-client]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GOTOOLCHAIN: local
+      PREVIEW_VERSION: v0.1.0-preview.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact tested HEAD
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify exact Go toolchain
+        run: test "$(go env GOVERSION)" = "go$(awk '$1 == "go" {print $2}' go.mod)"
+      - name: Verify module integrity
+        run: |
+          go mod download
+          go mod verify
+      - name: Run workflow policy
+        run: python3 scripts/ci_workflow_policy.py
+      - name: Build, package and clean-install real LTP binaries
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ltp-preview-output"
+          mkdir -m 700 "$out"
+          bundle="$out/llm-telemetry-preview"
+          mkdir -m 755 "$bundle"
+          mkdir -m 755 "$bundle/bin"
+          commands=(usage-ingest-api outbox-relay ingest-worker usage-query-api usage-cost-estimate reconciler lag-exporter)
+          for command in "${commands[@]}"; do
+            go build -mod=readonly -trimpath -buildvcs=false -o "$bundle/bin/$command" "./cmd/$command"
+            chmod 755 "$bundle/bin/$command"
+          done
+          python3 - "$bundle" "$EXPECTED_SHA" "$PREVIEW_VERSION" "$(go env GOVERSION)" "${commands[@]}" <<'PY'
+          import json, pathlib, subprocess, sys
+          bundle = pathlib.Path(sys.argv[1])
+          commit, version, go_version, *commands = sys.argv[2:]
+          raw = subprocess.check_output(["go", "list", "-m", "-json", "all"], text=True)
+          decoder, offset, modules = json.JSONDecoder(), 0, []
+          while offset < len(raw):
+              while offset < len(raw) and raw[offset].isspace():
+                  offset += 1
+              if offset == len(raw):
+                  break
+              item, offset = decoder.raw_decode(raw, offset)
+              modules.append({"path": item["Path"], "version": item.get("Version", "")})
+          modules.sort(key=lambda row: row["path"])
+          (bundle / "modules.json").write_text(json.dumps(modules, sort_keys=True, indent=2) + "\n")
+          manifest = {
+              "schema_version": 1,
+              "status": "unreleased-preview-build",
+              "version": version,
+              "commit": commit,
+              "go_version": go_version,
+              "platform": "linux/amd64",
+              "commands": commands,
+          }
+          (bundle / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+          for path in (bundle / "modules.json", bundle / "manifest.json"):
+              path.chmod(0o644)
+          PY
+          (
+            cd "$bundle"
+            for file in manifest.json modules.json $(printf 'bin/%s ' "${commands[@]}"); do
+              sha256sum "$file"
+            done
+          ) > "$bundle/SHA256SUMS"
+          chmod 644 "$bundle/SHA256SUMS"
+          (
+            cd "$bundle"
+            sha256sum -c SHA256SUMS
+          )
+          archive="$out/llm-telemetry-preview.tar.gz"
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            --use-compress-program='gzip -n' -cf "$archive" -C "$out" llm-telemetry-preview
+          archive_sha="$(sha256sum "$archive" | awk '{print $1}')"
+          install_parent="$out/install-parent"
+          mkdir -m 700 "$install_parent"
+          mkdir -m 700 "$install_parent/staging"
+          tar -xzf "$archive" -C "$install_parent/staging" --no-same-owner --no-same-permissions
+          installed="$install_parent/staging/llm-telemetry-preview"
+          (
+            cd "$installed"
+            sha256sum -c SHA256SUMS
+          )
+          python3 - "$installed/manifest.json" "$EXPECTED_SHA" "$PREVIEW_VERSION" "$(go env GOVERSION)" <<'PY'
+          import json, pathlib, sys
+          manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          expected = {"commit": sys.argv[2], "version": sys.argv[3], "go_version": sys.argv[4],
+                      "platform": "linux/amd64", "status": "unreleased-preview-build"}
+          assert all(manifest.get(key) == value for key, value in expected.items()), manifest
+          assert manifest.get("schema_version") == 1 and len(manifest.get("commands", [])) == 7
+          PY
+          {
+            printf 'exact_head=%s\n' "$EXPECTED_SHA"
+            printf 'preview_version=%s\n' "$PREVIEW_VERSION"
+            printf 'go_version=%s\n' "$(go env GOVERSION)"
+            printf 'platform=linux/amd64\n'
+            printf 'archive_sha256=%s\n' "$archive_sha"
+            sha256sum "$archive"
+            for binary in "$installed"/bin/*; do
+              printf '\n--- %s ---\n' "$(basename "$binary")"
+              go version -m "$binary"
+            done
+          } > "$out/build-evidence.txt"
+      - name: Upload unreleased Preview build evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: ltp-preview-unreleased-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ltp-preview-output/llm-telemetry-preview.tar.gz
+            ${{ runner.temp }}/ltp-preview-output/build-evidence.txt
+          if-no-files-found: error
+          retention-days: 7
