@@ -101,6 +101,25 @@ security boundary and scrape prerequisites. The GenAI worker panels need the
 optional worker overlay; receiver panels need the Kubernetes receiver scrape
 configuration.
 
+## General Trace query quickstart (local demonstration)
+
+With Go 1.26.11 (Runtime fixture pin), Docker Compose v2, Git, Bash,
+OpenSSL, curl, Python 3 and Make:
+
+```bash
+make trace-query-demo
+```
+
+This starts two isolated Collector + Jaeger/Badger Compose projects with
+generated one-time ingress tokens and distinct client CAs, runs the
+source-pinned Runtime exporter and queries both stores over mTLS. It
+checks cross-scope rejection, equal Trace IDs with distinct spans, and
+spoofed tenant fields. Ports 14317/24317 (OTLP) and 17686/27686 (query)
+must be free on loopback. It never starts the usage ledger, edits a local
+Runtime checkout, or enables production query access. Its own projects
+and temporary data are removed on exit. See
+[the trace query lab](docs/general-trace-query-lab.md) for boundaries.
+
 ## Current capabilities
 
 - Stable Event IDs, v1 schema, SHA-256 payload sealing and deterministic synthetic generator.

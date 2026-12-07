@@ -1,0 +1,30 @@
+# Local, disposable single-scope profile. The demo starts one project per scope.
+# Never deploy these fixture image pins or the internal plaintext hop to production.
+services:
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger@sha256:3823829974ccfc2485d2e48b165579091f32295022ae80ca49704e2f4834116e
+    command: ["--config=/lab/jaeger.yaml"]
+    user: "${LAB_UID_GID:?required}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:${LAB_QUERY_PORT:?required}:16686"
+    volumes:
+      - ./jaeger-tenant.yaml:/lab/jaeger.yaml:ro
+      - "${LAB_SCOPE_DIR:?required}/tls:/lab/tls:ro"
+      - "${LAB_SCOPE_DIR:?required}/data:/lab/data:rw"
+  collector:
+    image: otel/opentelemetry-collector-contrib@sha256:85ac41c2db88d0df9bd6145e608a3cb023f5d8443868adbfbbf66efb51087917
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    user: "${LAB_UID_GID:?required}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    depends_on: [jaeger]
+    environment:
+      LAB_INGEST_TOKEN: "${LAB_INGEST_TOKEN:?required}"
+    ports:
+      - "127.0.0.1:${LAB_INGEST_PORT:?required}:4317"
+    volumes:
+      - ./collector-tenant.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - "${LAB_SCOPE_DIR:?required}/tls:/lab/tls:ro"
