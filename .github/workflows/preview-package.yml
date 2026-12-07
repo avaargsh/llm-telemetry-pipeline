@@ -14,6 +14,10 @@ jobs:
     timeout-minutes: 35
     env:
       GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+      GOOS: linux
+      GOARCH: amd64
+      GOAMD64: v1
       PREVIEW_VERSION: v0.1.0-preview.1
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +58,12 @@ jobs:
             go build -mod=readonly -trimpath -buildvcs=false -o "$bundle/bin/$command" "./cmd/$command"
             chmod 755 "$bundle/bin/$command"
           done
+          repro="$out/repro-bin"
+          mkdir -m 700 "$repro"
+          for command in "${commands[@]}"; do
+            GOCACHE="$RUNNER_TEMP/ltp-preview-repro-gocache" go build -mod=readonly -trimpath -buildvcs=false -o "$repro/$command" "./cmd/$command"
+            cmp "$bundle/bin/$command" "$repro/$command"
+          done
           python3 - "$bundle" "$EXPECTED_SHA" "$PREVIEW_VERSION" "$(go env GOVERSION)" "${commands[@]}" <<'PY'
           import json, pathlib, subprocess, sys
           bundle = pathlib.Path(sys.argv[1])
@@ -75,6 +85,10 @@ jobs:
               "version": version,
               "commit": commit,
               "go_version": go_version,
+              "cgo_enabled": False,
+              "goos": "linux",
+              "goarch": "amd64",
+              "goamd64": "v1",
               "platform": "linux/amd64",
               "commands": commands,
           }
@@ -110,6 +124,7 @@ jobs:
           import json, pathlib, sys
           manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
           expected = {"commit": sys.argv[2], "version": sys.argv[3], "go_version": sys.argv[4],
+                      "cgo_enabled": False, "goos": "linux", "goarch": "amd64", "goamd64": "v1",
                       "platform": "linux/amd64", "status": "unreleased-preview-build"}
           assert all(manifest.get(key) == value for key, value in expected.items()), manifest
           assert manifest.get("schema_version") == 1 and len(manifest.get("commands", [])) == 7
@@ -118,12 +133,20 @@ jobs:
             printf 'exact_head=%s\n' "$EXPECTED_SHA"
             printf 'preview_version=%s\n' "$PREVIEW_VERSION"
             printf 'go_version=%s\n' "$(go env GOVERSION)"
+            printf 'cgo_enabled=0\nGOOS=linux\nGOARCH=amd64\nGOAMD64=v1\n'
+            printf 'reproducible_build=7/7\n'
             printf 'platform=linux/amd64\n'
             printf 'archive_sha256=%s\n' "$archive_sha"
             sha256sum "$archive"
             for binary in "$installed"/bin/*; do
               printf '\n--- %s ---\n' "$(basename "$binary")"
-              go version -m "$binary"
+              go version -m "$binary" > "$out/$(basename "$binary").buildinfo"
+              grep -F "build CGO_ENABLED=0" "$out/$(basename "$binary").buildinfo"
+              grep -F "build GOOS=linux" "$out/$(basename "$binary").buildinfo"
+              grep -F "build GOARCH=amd64" "$out/$(basename "$binary").buildinfo"
+              grep -F "build GOAMD64=v1" "$out/$(basename "$binary").buildinfo"
+              file "$binary" | grep -E "ELF 64-bit LSB.*x86-64.*statically linked"
+              cat "$out/$(basename "$binary").buildinfo"
             done
           } > "$out/build-evidence.txt"
       - name: Upload unreleased Preview build evidence
