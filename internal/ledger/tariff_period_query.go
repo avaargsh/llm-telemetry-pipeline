@@ -44,7 +44,12 @@ func (s *ScopedUsageReader) PriceEffectivePeriods(ctx context.Context, tenant, p
 			return nil, err
 		}
 
-		rows, err := tx.QueryContext(ctx, `
+		return queryCatalogPublications(ctx, tx, tenant, project, from, to)
+	})
+}
+
+func queryCatalogPublications(ctx context.Context, tx *sql.Tx, tenant, project string, from, to time.Time) ([]PriceEffectivePeriodRecord, error) {
+	rows, err := tx.QueryContext(ctx, `
 SELECT publication_id, price_version, price_fingerprint,
        effective_from, effective_to, publication_reason, source_reference,
        published_at, published_by
@@ -53,31 +58,30 @@ WHERE tenant_id=$1 AND project_id=$2
   AND effective_from < $4 AND effective_to > $3
 ORDER BY effective_from, publication_id
 LIMIT 129`,
-			tenant, project, from.UTC(), to.UTC())
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
+		tenant, project, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 
-		result := make([]PriceEffectivePeriodRecord, 0)
-		for rows.Next() {
-			var record PriceEffectivePeriodRecord
-			if err := rows.Scan(
-				&record.PublicationID, &record.PriceVersion, &record.PriceFingerprint,
-				&record.EffectiveFrom, &record.EffectiveTo, &record.Reason,
-				&record.SourceReference, &record.PublishedAt, &record.PublishedBy); err != nil {
-				return nil, err
-			}
-			result = append(result, record)
-		}
-		if err := rows.Err(); err != nil {
+	result := make([]PriceEffectivePeriodRecord, 0)
+	for rows.Next() {
+		var record PriceEffectivePeriodRecord
+		if err := rows.Scan(
+			&record.PublicationID, &record.PriceVersion, &record.PriceFingerprint,
+			&record.EffectiveFrom, &record.EffectiveTo, &record.Reason,
+			&record.SourceReference, &record.PublishedAt, &record.PublishedBy); err != nil {
 			return nil, err
 		}
-		if len(result) > MaxPricePeriodResults {
-			return nil, ErrTooManyPricePeriods
-		}
-		return result, nil
-	})
+		result = append(result, record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(result) > MaxPricePeriodResults {
+		return nil, ErrTooManyPricePeriods
+	}
+	return result, nil
 }
 
 func validLedgerPriceInstant(t time.Time) bool {
