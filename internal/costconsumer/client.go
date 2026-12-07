@@ -32,7 +32,7 @@ type Client struct {
 
 func NewClient(origin, token, tenant, project string) (*Client, error) {
 	u, err := url.Parse(origin)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(origin, "#") || u.RawPath != "" || (u.Path != "" && u.Path != "/") || strings.HasSuffix(u.Host, ":") || len(token) < 32 || strings.TrimSpace(tenant) == "" || strings.TrimSpace(project) == "" {
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(origin, "#") || u.RawPath != "" || (u.Path != "" && u.Path != "/") || strings.HasSuffix(u.Host, ":") || len(token) < 32 || !validScope(tenant, project) {
 		return nil, ErrInvalidQuery
 	}
 	for _, c := range token {
@@ -59,7 +59,7 @@ func NewClient(origin, token, tenant, project string) (*Client, error) {
 // cost. Transport has no proxy, redirect, compression or reused-connection
 // retry; remote TLS uses normal system trust and hostname verification.
 func (c *Client) Query(ctx context.Context, from, to time.Time) (Evidence, error) {
-	if c == nil || c.http == nil || ctx == nil || !validInstant(from) || !validInstant(to) || !from.Before(to) || to.Sub(from) > 31*24*time.Hour {
+	if c == nil || c.http == nil || ctx == nil || !validWindow(from, to) {
 		return Evidence{}, ErrInvalidQuery
 	}
 	if ctx.Err() != nil {

@@ -62,8 +62,8 @@ func readWire(d *json.Decoder,kind wireKind) bool {
   id,err:=n.Int64();return err==nil&&id>0
  case wireWindows,wireModels:
   if token!=json.Delim('['){return false}
-  child,limit:=wireWindow,128
-  if kind==wireModels {child,limit=wireModel,100}
+  child,limit:=wireWindow,maxEvidenceWindows
+  if kind==wireModels {child,limit=wireModel,maxEvidenceModels}
   count:=0
   for d.More(){count++;if count>limit||!readWire(d,child){return false}}
   end,err:=d.Token();return err==nil&&end==json.Delim(']')

@@ -20,7 +20,7 @@ LLM usage.finalized event ────┤
                                  ClickHouse inference_events_raw (analysis only)
 ```
 
-The ledger transaction is the **only accepted billing record**. Kafka events and ClickHouse rows may be duplicated by replay; never bill using an unqualified sum over the ClickHouse raw table.
+The ledger transaction is the **authoritative accepted token-usage record**, not an invoice. Kafka events and ClickHouse rows may be duplicated by replay; never calculate authoritative usage or cost from an unqualified sum over the ClickHouse raw table.
 
 ## Quick start (local demonstration)
 
@@ -77,6 +77,22 @@ and removes its own project/volumes on exit; it does not start Kafka or
 ClickHouse. Never point it at production data. See
 [M12 usage query contract and deployment](docs/m12-usage-summary.md) for
 manual operation, migrations and credential configuration.
+
+## Published historical cost (M13.10–M13.11 integration candidate)
+
+The project-scoped query runtime supports a default-disabled cost endpoint
+when launched with `--enable-published-cost`. It reuses the restricted
+usage-reader identity and the immutable published tariff catalog. See
+[M12 deployment and opt-in contract](docs/m12-usage-summary.md) and
+[tariff catalog](docs/m13-tariff-catalog.md).
+
+The governed consumer checks project scope, contiguous publication evidence,
+bounded JSON and exact decimal totals; it has no independent billing authority.
+An unavailable or revoked query is not a zero-cost result. ACP and Grafana
+cost integration are not deployed. This candidate requires exact-head
+consumer/runtime PostgreSQL acceptance, full combined CI and the
+[master governance gate](https://github.com/avaargsh/llm-telemetry-pipeline/issues/133).
+No production release or invoice guarantee is implied.
 
 ## Grafana dashboards quickstart (M14)
 

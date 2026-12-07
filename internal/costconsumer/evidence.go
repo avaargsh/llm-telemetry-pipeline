@@ -39,20 +39,26 @@ type Model struct {
  TotalCost string `json:"total_cost"`
 }
 
+const (
+ maxQueryWindow = 31*24*time.Hour
+ maxEvidenceWindows = 128
+ maxEvidenceModels = 100
+)
+
 var ErrInvalidEvidence = errors.New("invalid published cost evidence")
 
 // ValidateEvidence checks an already decoded response against trusted scope
 // and requested window. It verifies internal arithmetic, not authenticity
 // or rate correctness. Strict wire decoding and transport remain separate.
 func ValidateEvidence(e Evidence,tenant,project string,from,to time.Time) error {
- if strings.TrimSpace(tenant)==""||strings.TrimSpace(project)==""||e.TenantID!=tenant||e.ProjectID!=project||e.PriceSource!="published_catalog"||e.Currency!="USD"||!validInstant(from)||!validInstant(to)||!from.Before(to)||to.Sub(from)>31*24*time.Hour||!validInstant(e.From)||!validInstant(e.To)||!e.From.Equal(from)||!e.To.Equal(to)||len(e.Windows)==0||len(e.Windows)>128 {return ErrInvalidEvidence}
+ if !validScope(tenant,project)||e.TenantID!=tenant||e.ProjectID!=project||e.PriceSource!="published_catalog"||e.Currency!="USD"||!validWindow(from,to)||!validInstant(e.From)||!validInstant(e.To)||!e.From.Equal(from)||!e.To.Equal(to)||len(e.Windows)==0||len(e.Windows)>maxEvidenceWindows {return ErrInvalidEvidence}
  cursor:=from
  total:=new(big.Int)
  publications:=make(map[int64]bool,len(e.Windows))
  versions:=make(map[string]string,len(e.Windows))
  for _,w:=range e.Windows {
   s:=w.Estimate
-  if w.PublicationID<=0||publications[w.PublicationID]||!validInstant(w.From)||!validInstant(w.To)||!w.From.Equal(cursor)||!w.From.Before(w.To)||w.To.After(to)||s.Currency!="USD"||strings.TrimSpace(s.PriceVersion)==""||len(s.PriceVersion)>128||!validFingerprint(s.PriceFingerprint)||s.Models==nil||len(s.Models)>100 {return ErrInvalidEvidence}
+  if w.PublicationID<=0||publications[w.PublicationID]||!validInstant(w.From)||!validInstant(w.To)||!w.From.Equal(cursor)||!w.From.Before(w.To)||w.To.After(to)||s.Currency!="USD"||strings.TrimSpace(s.PriceVersion)==""||len(s.PriceVersion)>128||!validFingerprint(s.PriceFingerprint)||s.Models==nil||len(s.Models)>maxEvidenceModels {return ErrInvalidEvidence}
   if previous,ok:=versions[s.PriceVersion];ok&&previous!=s.PriceFingerprint{return ErrInvalidEvidence}
   publications[w.PublicationID]=true
   versions[s.PriceVersion]=s.PriceFingerprint
@@ -75,6 +81,13 @@ func ValidateEvidence(e Evidence,tenant,project string,from,to time.Time) error 
  return nil
 }
 
+// Use the same scope and time-window constraints in transport and validation.
+func validScope(tenant,project string) bool {
+ return strings.TrimSpace(tenant)!=""&&strings.TrimSpace(project)!=""
+}
+func validWindow(from,to time.Time) bool {
+ return validInstant(from)&&validInstant(to)&&from.Before(to)&&to.Sub(from)<=maxQueryWindow
+}
 func validInstant(t time.Time) bool {
  t=t.UTC()
  return !t.IsZero()&&t.Year()>=1&&t.Year()<=9999&&t.Nanosecond()%1000==0
