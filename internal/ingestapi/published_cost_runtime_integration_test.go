@@ -32,7 +32,7 @@ func buildPublishedCostRuntime(t *testing.T) string {
 
 // Start the actual binary on a disposable loopback port with only the
 // fixture credential and scoped database login. Never print its environment.
-func startPublishedCostRuntime(t *testing.T,bin,dsn,role,password string,credential Credential,enabled bool) (func(string,string,string,int) []byte,func()) {
+func startPublishedCostRuntime(t *testing.T,bin,dsn,role,password string,credential Credential,enabled bool) (string,func(string,string,string,int) []byte,func()) {
 	t.Helper()
 	dbURL,err:=url.Parse(dsn)
 	if err!=nil||dbURL.Host=="" {t.Fatal("invalid fixture database URL")}
@@ -94,7 +94,7 @@ func startPublishedCostRuntime(t *testing.T,bin,dsn,role,password string,credent
 		}
 		return body
 	}
-	return request,stop
+	return base,request,stop
 }
 
 func assertPublishedRuntimeUsage(t *testing.T,request func(string,string,string,int) []byte,token string) {

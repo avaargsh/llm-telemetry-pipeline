@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/avaargsh/llm-telemetry-pipeline/internal/costconsumer"
 	"github.com/avaargsh/llm-telemetry-pipeline/internal/event"
 	"github.com/avaargsh/llm-telemetry-pipeline/internal/finops"
 	"github.com/avaargsh/llm-telemetry-pipeline/internal/ledger"
@@ -111,14 +112,18 @@ func TestPublishedCostQueryRealPostgres(t *testing.T) {
 		if w.PublicationID!=ids[i]||w.Estimate.PriceFingerprint!=fingerprints[i] {t.Fatal("lost publication evidence")}
 	}
 	var runtimeRequest func(string,string,string,int) []byte
+	var consumer *costconsumer.Client
 	runtimePath:="/v1/usage-cost/published?from=2026-11-21T00:00:00Z&to=2026-11-21T02:00:00Z"
 	if runtimeBin!="" {
 		credential:=Credential{Token:token,TenantID:tenant,ProjectID:project}
-		disabled,stop:=startPublishedCostRuntime(t,runtimeBin,dsn,role,password,credential,false)
+		disabledOrigin,disabled,stop:=startPublishedCostRuntime(t,runtimeBin,dsn,role,password,credential,false)
+		disabledConsumer,err:=costconsumer.NewClient(disabledOrigin,token,tenant,project)
+		if err!=nil {t.Fatal(err)}
+		assertConsumerFailure(t,ctx,disabledConsumer,start,end,costconsumer.ErrUnavailable)
 		disabled("GET",runtimePath,token,404)
 		assertPublishedRuntimeUsage(t,disabled,token)
 		stop()
-		enabled,stopEnabled:=startPublishedCostRuntime(t,runtimeBin,dsn,role,password,credential,true)
+		enabledOrigin,enabled,stopEnabled:=startPublishedCostRuntime(t,runtimeBin,dsn,role,password,credential,true)
 		defer stopEnabled()
 		runtimeRequest=enabled
 		assertPublishedRuntimeUsage(t,enabled,token)
@@ -127,6 +132,18 @@ func TestPublishedCostQueryRealPostgres(t *testing.T) {
 		wantJSON,_:=json.Marshal(got)
 		actualJSON,_:=json.Marshal(actual)
 		if string(wantJSON)!=string(actualJSON) {t.Fatal("runtime cost evidence differs from handler")}
+		consumer,err=costconsumer.NewClient(enabledOrigin,token,tenant,project)
+		if err!=nil {t.Fatal(err)}
+		assertConsumerCost(t,ctx,consumer,start,end,ids,fingerprints)
+		zero,err:=consumer.Query(ctx,start,mid)
+		if err!=nil||zero.TotalCost!="0.000000000000"||len(zero.Windows)!=1||zero.Windows[0].PublicationID!=ids[0]||zero.Windows[0].Estimate.PriceFingerprint!=fingerprints[0]||zero.Windows[0].Estimate.Models==nil||len(zero.Windows[0].Estimate.Models)!=0 {t.Fatal("explicit empty usage not preserved")}
+		wrongScope,err:=costconsumer.NewClient(enabledOrigin,token,tenant,"project-b")
+		if err!=nil {t.Fatal(err)}
+		assertConsumerFailure(t,ctx,wrongScope,start,end,costconsumer.ErrInvalidEvidence)
+		wrongToken,err:=costconsumer.NewClient(enabledOrigin,strings.Repeat("x",32),tenant,project)
+		if err!=nil {t.Fatal(err)}
+		assertConsumerFailure(t,ctx,wrongToken,start,end,costconsumer.ErrUnauthorized)
+		assertConsumerFailure(t,ctx,consumer,start,end.Add(time.Hour),costconsumer.ErrUnavailable)
 		enabled("GET",runtimePath,"",401)
 		enabled("GET",runtimePath,strings.Repeat("x",32),401)
 		enabled("POST",runtimePath,token,405)
@@ -141,6 +158,7 @@ func TestPublishedCostQueryRealPostgres(t *testing.T) {
 	exec("DELETE FROM public.usage_query_scope_bindings WHERE login_role=$1",role)
 	if string(request(end,"",token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("revocation not enforced")}
 	if runtimeRequest!=nil {
+		assertConsumerFailure(t,ctx,consumer,start,end,costconsumer.ErrUnavailable)
 		if string(runtimeRequest("GET",runtimePath,token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("runtime revocation not enforced")}
 		runtimeRequest("GET","/v1/usage-summary?from=2026-11-21T00:00:00Z&to=2026-11-21T02:00:00Z",token,503)
 	}
@@ -148,6 +166,13 @@ func TestPublishedCostQueryRealPostgres(t *testing.T) {
 	if string(request(end,"",token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("reassignment not enforced")}
 	if runtimeRequest!=nil {
 		if string(runtimeRequest("GET",runtimePath,token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("runtime reassignment not enforced")}
+		assertConsumerFailure(t,ctx,consumer,start,end,costconsumer.ErrUnavailable)
+		// Restore the fixture's original binding and query with the same
+		// consumer. Neither a prior success nor a failure may be cached.
+		exec("DELETE FROM public.usage_query_scope_bindings WHERE login_role=$1",role)
+		exec("INSERT INTO public.usage_query_scope_bindings(login_role,tenant_id,project_id) VALUES ($1,$2,$3)",role,tenant,project)
+		assertConsumerCost(t,ctx,consumer,start,end,ids,fingerprints)
+		t.Log("PASS real published cost consumer: disabled, exact evidence, zero, scope, auth, coverage, revocation, reassignment and restoration")
 		t.Log("PASS real published cost runtime: default disabled, opt-in, legacy usage, exact evidence, scope and revocation")
 	}
 	t.Log("PASS real published cost HTTP: exact JSON, boundary, project isolation, coverage, revocation and reassignment")
