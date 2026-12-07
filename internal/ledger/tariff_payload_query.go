@@ -30,25 +30,29 @@ func (s *ScopedUsageReader) PriceTariffPayload(ctx context.Context, tenant, proj
 			return PriceTariffPayloadRecord{}, err
 		}
 
-		var record PriceTariffPayloadRecord
-		err := tx.QueryRowContext(ctx, `
+		return queryCatalogPayload(ctx, tx, tenant, project, version)
+	})
+}
+
+func queryCatalogPayload(ctx context.Context, tx *sql.Tx, tenant, project, version string) (PriceTariffPayloadRecord, error) {
+	var record PriceTariffPayloadRecord
+	err := tx.QueryRowContext(ctx, `
 SELECT price_version, price_fingerprint, payload_schema_version, currency, rates
 FROM public.usage_query_price_tariffs
 WHERE tenant_id=$1 AND project_id=$2 AND price_version=$3`,
-			tenant, project, version).Scan(
-			&record.Version, &record.Fingerprint, &record.SchemaVersion,
-			&record.Currency, &record.RatesJSON)
-		if errors.Is(err, sql.ErrNoRows) {
-			return PriceTariffPayloadRecord{}, ErrPriceTariffPayloadNotFound
-		}
-		if err != nil {
-			return PriceTariffPayloadRecord{}, err
-		}
-		if record.SchemaVersion != 1 {
-			return PriceTariffPayloadRecord{}, ErrPriceTariffPayloadNotFound
-		}
-		return record, nil
-	})
+		tenant, project, version).Scan(
+		&record.Version, &record.Fingerprint, &record.SchemaVersion,
+		&record.Currency, &record.RatesJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PriceTariffPayloadRecord{}, ErrPriceTariffPayloadNotFound
+	}
+	if err != nil {
+		return PriceTariffPayloadRecord{}, err
+	}
+	if record.SchemaVersion != 1 {
+		return PriceTariffPayloadRecord{}, ErrPriceTariffPayloadNotFound
+	}
+	return record, nil
 }
 
 func verifyPriceTariffPayloadPrivileges(ctx context.Context, tx *sql.Tx) error {
