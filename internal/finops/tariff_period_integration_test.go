@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/avaargsh/llm-telemetry-pipeline/internal/event"
 	"github.com/avaargsh/llm-telemetry-pipeline/internal/ledger"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -194,6 +195,49 @@ VALUES ($1,$2,'v3',$3,$4,$5,'wrong isolation')`,
 	if periods[0].PublishedBy == "" || periods[0].Reason != "initial tariff" || periods[0].SourceReference != "change-001" {
 		t.Fatalf("publication evidence missing: %+v", periods[0])
 	}
+	// A boundary event belongs to the second half-open publication only.
+	t.Cleanup(func() {
+		c, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		for _, q := range []string{
+			"DELETE FROM public.event_outbox WHERE event_id IN (SELECT event_id FROM public.usage_ledger WHERE tenant_id=$1)",
+			"DELETE FROM public.usage_ledger WHERE tenant_id=$1",
+		} {
+			if _, err := admin.ExecContext(c, q, tenant); err != nil {
+				t.Errorf("catalog usage fixture cleanup: %v", err)
+			}
+		}
+	})
+	e, err := event.SyntheticUsageEvent(tenant, 0, mid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.TenantID, e.ProjectID, e.Timestamp = tenant, project, mid
+	e.Model, e.PromptTokens, e.CompletionTokens = "model-a", 10, 3
+	if err := e.Seal(); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := (&ledger.Store{DB: admin}).Record(ctx, e); err != nil || result != ledger.Created {
+		t.Fatalf("record usage: %v %v", result, err)
+	}
+	snapshot, err := reader.CatalogUsageSnapshot(ctx, tenant, project, start, end)
+	if err != nil || len(snapshot) != 2 {
+		t.Fatalf("catalog snapshot: %+v %v", snapshot, err)
+	}
+	if snapshot[0].Publication.PublicationID != first.PublicationID ||
+		snapshot[1].Publication.PublicationID != second.PublicationID ||
+		snapshot[0].Usage.Models == nil || len(snapshot[0].Usage.Models) != 0 ||
+		len(snapshot[1].Usage.Models) != 1 || snapshot[1].Usage.Models[0].PromptTokens != "10" ||
+		snapshot[1].Payload.Fingerprint != second.PriceFingerprint ||
+		snapshot[1].Payload.Version != "v2" || len(snapshot[1].Payload.RatesJSON) == 0 {
+		t.Fatalf("unexpected catalog usage: %+v", snapshot)
+	}
+	if got, err := reader.CatalogUsageSnapshot(ctx, tenant, project, start, end.Add(time.Hour)); got != nil || !errors.Is(err, ledger.ErrCatalogCoverage) {
+		t.Fatalf("gap must reject complete snapshot: %+v %v", got, err)
+	}
+	if got, err := reader.CatalogUsageSnapshot(ctx, tenant, "project-b", start, mid); got != nil || !errors.Is(err, ledger.ErrUsageQueryScope) {
+		t.Fatalf("wrong scope: %+v %v", got, err)
+	}
 	var directCount int
 	if err := readerDB.QueryRowContext(ctx, "SELECT count(*) FROM public.price_tariff_effective_periods").Scan(&directCount); err == nil {
 		t.Fatal("runtime login unexpectedly read base period table")
@@ -227,5 +271,8 @@ VALUES ($1,$2,'v3',$3,$4,$5,'wrong isolation')`,
 	}
 	if _, err := reader.PriceEffectivePeriods(ctx, tenant, project, start, end); !errors.Is(err, ledger.ErrUsageQueryScope) {
 		t.Fatalf("revoked scope read: %v", err)
+	}
+	if got, err := reader.CatalogUsageSnapshot(ctx, tenant, project, start, end); got != nil || !errors.Is(err, ledger.ErrUsageQueryScope) {
+		t.Fatalf("revoked snapshot: %+v %v", got, err)
 	}
 }
