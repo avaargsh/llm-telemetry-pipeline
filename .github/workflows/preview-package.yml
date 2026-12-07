@@ -36,6 +36,8 @@ jobs:
           cache: false
       - name: Verify exact Go toolchain
         run: test "$(go env GOVERSION)" = "go$(awk '$1 == "go" {print $2}' go.mod)"
+      - name: Verify production configuration defaults
+        run: go test -tags=production ./cmd/outbox-relay ./cmd/ingest-worker
       - name: Verify module integrity
         run: |
           go mod download
@@ -55,13 +57,17 @@ jobs:
           mkdir -m 755 "$bundle/bin"
           commands=(usage-ingest-api outbox-relay ingest-worker usage-query-api usage-cost-estimate reconciler lag-exporter)
           for command in "${commands[@]}"; do
-            go build -mod=readonly -trimpath -buildvcs=false -o "$bundle/bin/$command" "./cmd/$command"
+            go build -mod=readonly -tags=production -trimpath -buildvcs=false -o "$bundle/bin/$command" "./cmd/$command"
+            if grep -aFq 'localdev-only' "$bundle/bin/$command"; then
+              echo "refusing to package $command: local development credential embedded"
+              exit 1
+            fi
             chmod 755 "$bundle/bin/$command"
           done
           repro="$out/repro-bin"
           mkdir -m 700 "$repro"
           for command in "${commands[@]}"; do
-            GOCACHE="$RUNNER_TEMP/ltp-preview-repro-gocache" go build -mod=readonly -trimpath -buildvcs=false -o "$repro/$command" "./cmd/$command"
+            GOCACHE="$RUNNER_TEMP/ltp-preview-repro-gocache" go build -mod=readonly -tags=production -trimpath -buildvcs=false -o "$repro/$command" "./cmd/$command"
             cmp "$bundle/bin/$command" "$repro/$command"
           done
           python3 - "$bundle" "$EXPECTED_SHA" "$PREVIEW_VERSION" "$(go env GOVERSION)" "${commands[@]}" <<'PY'
@@ -89,6 +95,7 @@ jobs:
               "goos": "linux",
               "goarch": "amd64",
               "goamd64": "v1",
+              "build_tags": ["production"],
               "platform": "linux/amd64",
               "commands": commands,
           }
@@ -129,7 +136,7 @@ jobs:
           manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
           expected = {"commit": sys.argv[2], "version": sys.argv[3], "go_version": sys.argv[4],
                       "cgo_enabled": False, "goos": "linux", "goarch": "amd64", "goamd64": "v1",
-                      "platform": "linux/amd64", "status": "unreleased-preview-build"}
+                      "build_tags": ["production"], "platform": "linux/amd64", "status": "unreleased-preview-build"}
           assert all(manifest.get(key) == value for key, value in expected.items()), manifest
           assert manifest.get("schema_version") == 1 and len(manifest.get("commands", [])) == 7
           PY
@@ -137,7 +144,7 @@ jobs:
             printf 'exact_head=%s\n' "$EXPECTED_SHA"
             printf 'preview_version=%s\n' "$PREVIEW_VERSION"
             printf 'go_version=%s\n' "$(go env GOVERSION)"
-            printf 'cgo_enabled=0\nGOOS=linux\nGOARCH=amd64\nGOAMD64=v1\n'
+            printf 'cgo_enabled=0\nGOOS=linux\nGOARCH=amd64\nGOAMD64=v1\nbuild_tags=production\n'
             printf 'reproducible_build=7/7\n'
             printf 'archive_reproducible=yes\n'
             printf 'platform=linux/amd64\n'
@@ -147,7 +154,7 @@ jobs:
               printf '\n--- %s ---\n' "$(basename "$binary")"
               info="$out/$(basename "$binary").buildinfo"
               go version -m "$binary" > "$info"
-              for setting in CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1; do
+              for setting in CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 -tags=production; do
                 if ! grep -Fq "$setting" "$info"; then
                   echo "missing Go build setting $setting in $(basename "$binary")"
                   cat "$info"
