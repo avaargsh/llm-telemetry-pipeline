@@ -23,6 +23,7 @@ import (
 func TestPublishedCostQueryRealPostgres(t *testing.T) {
 	dsn:=os.Getenv("TEST_POSTGRES_DSN")
 	if dsn=="" {t.Skip("TEST_POSTGRES_DSN not configured")}
+	runtimeBin:=buildPublishedCostRuntime(t)
 	admin,err:=sql.Open("pgx",dsn)
 	if err!=nil {t.Fatal("open fixture database")}
 	t.Cleanup(func(){_ = admin.Close()})
@@ -109,12 +110,45 @@ func TestPublishedCostQueryRealPostgres(t *testing.T) {
 	for i,w:=range got.Windows {
 		if w.PublicationID!=ids[i]||w.Estimate.PriceFingerprint!=fingerprints[i] {t.Fatal("lost publication evidence")}
 	}
+	var runtimeRequest func(string,string,string,int) []byte
+	runtimePath:="/v1/usage-cost/published?from=2026-11-21T00:00:00Z&to=2026-11-21T02:00:00Z"
+	if runtimeBin!="" {
+		credential:=Credential{Token:token,TenantID:tenant,ProjectID:project}
+		disabled,stop:=startPublishedCostRuntime(t,runtimeBin,dsn,role,password,credential,false)
+		disabled("GET",runtimePath,token,404)
+		assertPublishedRuntimeUsage(t,disabled,token)
+		stop()
+		enabled,stopEnabled:=startPublishedCostRuntime(t,runtimeBin,dsn,role,password,credential,true)
+		defer stopEnabled()
+		runtimeRequest=enabled
+		assertPublishedRuntimeUsage(t,enabled,token)
+		var actual publishedCostResponse
+		if err:=json.Unmarshal(enabled("GET",runtimePath,token,200),&actual);err!=nil {t.Fatal(err)}
+		wantJSON,_:=json.Marshal(got)
+		actualJSON,_:=json.Marshal(actual)
+		if string(wantJSON)!=string(actualJSON) {t.Fatal("runtime cost evidence differs from handler")}
+		enabled("GET",runtimePath,"",401)
+		enabled("GET",runtimePath,strings.Repeat("x",32),401)
+		enabled("POST",runtimePath,token,405)
+		enabled("GET",runtimePath+"&project_id=project-b",token,400)
+		enabled("GET","/v1/usage-cost/published/",token,404)
+		enabled("GET","/v1/usage-cost/published?from=2026-11-21T00:00:00.0000000001Z&to=2026-11-21T02:00:00Z",token,400)
+		enabled("GET","/v1/usage-cost/published?from=2026-11-21T00:00:00Z&to=2026-11-21T03:00:00Z",token,503)
+	}
 	request(end,"&project_id=project-b",token,400)
 	request(end,"","",401)
 	if string(request(end.Add(time.Hour),"",token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("coverage error leaked details")}
 	exec("DELETE FROM public.usage_query_scope_bindings WHERE login_role=$1",role)
 	if string(request(end,"",token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("revocation not enforced")}
+	if runtimeRequest!=nil {
+		if string(runtimeRequest("GET",runtimePath,token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("runtime revocation not enforced")}
+		runtimeRequest("GET","/v1/usage-summary?from=2026-11-21T00:00:00Z&to=2026-11-21T02:00:00Z",token,503)
+	}
 	exec("INSERT INTO public.usage_query_scope_bindings(login_role,tenant_id,project_id) VALUES ($1,$2,$3)",role,tenant,"project-b")
 	if string(request(end,"",token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("reassignment not enforced")}
+	if runtimeRequest!=nil {
+		if string(runtimeRequest("GET",runtimePath,token,503))!="{\"error\":\"cost_query_unavailable\"}\n" {t.Fatal("runtime reassignment not enforced")}
+		t.Log("PASS real published cost runtime: default disabled, opt-in, legacy usage, exact evidence, scope and revocation")
+	}
 	t.Log("PASS real published cost HTTP: exact JSON, boundary, project isolation, coverage, revocation and reassignment")
 }

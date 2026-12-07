@@ -51,10 +51,12 @@ jobs:
       - name: M13.10 scoped published cost HTTP integration
         env:
           TEST_POSTGRES_DSN: postgres://telemetry:localdev-only@localhost:15432/telemetry?sslmode=disable
+          TEST_PUBLISHED_COST_RUNTIME: "1"
         run: |
           set -euo pipefail
           go test -p 1 -count=1 -v ./internal/ingestapi -run '^TestPublishedCostQueryRealPostgres$' | tee "$RUNNER_TEMP/finops-http-integration.log"
           grep -F 'PASS real published cost HTTP: exact JSON, boundary, project isolation, coverage, revocation and reassignment' "$RUNNER_TEMP/finops-http-integration.log"
+          grep -F 'PASS real published cost runtime: default disabled, opt-in, legacy usage, exact evidence, scope and revocation' "$RUNNER_TEMP/finops-http-integration.log"
       - name: Stop isolated test environment
         if: always()
         run: docker compose -f deployments/docker-compose.yml down -v
