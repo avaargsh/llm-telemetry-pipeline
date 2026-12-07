@@ -90,7 +90,7 @@ func (c *Client) Query(ctx context.Context, from, to time.Time) (Evidence, error
 		return Evidence{}, ErrUnavailable
 	}
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || len(resp.Header.Values("Content-Type")) != 1 || resp.Header.Get("Content-Encoding") != "" || !hasNoStore(resp.Header.Values("Cache-Control")) || resp.ContentLength > MaxEvidenceBytes {
+	if err != nil || media != "application/json" || len(resp.Header.Values("Content-Type")) != 1 || len(resp.Header.Values("Content-Encoding")) != 0 || !hasNoStore(resp.Header.Values("Cache-Control")) || resp.ContentLength > MaxEvidenceBytes {
 		return Evidence{}, ErrInvalidEvidence
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxEvidenceBytes+1))
@@ -104,13 +104,8 @@ func (c *Client) Query(ctx context.Context, from, to time.Time) (Evidence, error
 	return result, err
 }
 
+// The publisher emits exactly one no-store directive. Reject ambiguous or
+// quoted extension directives rather than interpreting them as no-store.
 func hasNoStore(values []string) bool {
-	for _, v := range values {
-		for _, directive := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(directive), "no-store") {
-				return true
-			}
-		}
-	}
-	return false
+	return len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), "no-store")
 }
