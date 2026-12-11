@@ -24,7 +24,7 @@ The ledger transaction is the **authoritative accepted token-usage record**, not
 
 ## Quick start (local demonstration)
 
-To generate ten deterministic, synthetic usage events without starting any services, use Go 1.27.4 or later and run:
+To generate ten deterministic, synthetic usage events without starting any services, use Go 1.27.5 or later and run:
 
 ```bash
 make sample > sample.ndjson
@@ -32,7 +32,7 @@ make sample > sample.ndjson
 
 The output is newline-delimited JSON, one event per line. This checks event generation only; nothing is written to the ledger or published to Kafka.
 
-Requirements: Go 1.27.4 or later, Docker Engine with Compose. CI and Docker build stages validate the selected Go patch version; this is not a deployed production upgrade.
+Requirements: Go 1.27.5 or later, Docker Engine with Compose. CI and Docker build stages validate the selected Go patch version; this is not a deployed production upgrade.
 
 ```bash
 go mod download
@@ -54,7 +54,7 @@ To run the existing direct-to-Kafka M1 smoke path, use `make publish` in termina
 
 ## Usage query quickstart (M12)
 
-Run a self-contained demo using Go 1.27.4+, Docker Compose, Bash, curl,
+Run a self-contained demo using Go 1.27.5+, Docker Compose, Bash, curl,
 Python 3, OpenSSL and Make. It uses local PostgreSQL port 15432 and HTTP
 port 18086 by default.
 
