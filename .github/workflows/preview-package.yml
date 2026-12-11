@@ -155,7 +155,7 @@ jobs:
               info="$out/$(basename "$binary").buildinfo"
               go version -m "$binary" > "$info"
               for setting in CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 -tags=production; do
-                if ! grep -Fq "$setting" "$info"; then
+                if ! grep -Fq -- "$setting" "$info"; then
                   echo "missing Go build setting $setting in $(basename "$binary")"
                   cat "$info"
                   exit 1
