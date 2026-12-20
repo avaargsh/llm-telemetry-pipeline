@@ -14,6 +14,13 @@ consumer. The source stack is preserved through a history-preserving
 master-target PR (#144). Earlier integration #137 and component PRs are
 evidence for their own tested revisions, not proof for a newer candidate.
 
+For the V1.0 convergence, the master-target candidate must carry all of
+#144 plus the security and production-tag corrections from #146.
+Do not merge the unpatched #144 tip. See [merge baseline](../BASELINE.md)
+and [merge acceptance](../ACCEPTANCE.md) for the precise starting tree and
+remaining checks. The historical #144 technical review does not approve
+the new candidate.
+
 - PostgreSQL Ledger/Outbox owns accepted token usage. Kafka and ClickHouse
   support at-least-once delivery and analytics, not billing authority.
 - Historical cost is an estimate with immutable tariff publication evidence,

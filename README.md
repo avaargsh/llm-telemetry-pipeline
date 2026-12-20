@@ -8,6 +8,8 @@
 
 Go + Kafka (KRaft) + ClickHouse + PostgreSQL for reliable multi-tenant LLM inference usage telemetry.
 
+[Architecture](ARCHITECTURE.md) · [Convergence baseline](BASELINE.md) · [Merge acceptance](ACCEPTANCE.md)
+
 ## Architecture and authority
 
 ```text
