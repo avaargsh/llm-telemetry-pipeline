@@ -31,7 +31,7 @@ the new candidate.
 
 ## Full regression scope
 
-Use the normal exact-head workflow set plus the five release-review
+Use the normal exact-head workflow set plus the six release-review
 path-filtered checks:
 
 | Workflow | Purpose |
@@ -41,6 +41,7 @@ path-filtered checks:
 | m15-trace-authz-postgres | Scoped trace authorization and privacy regression |
 | m11-real-collector-receiver-fault-injection | Real Collector/receiver reliability |
 | m3b-kraft-recovery-repeated-evidence | Repeated KRaft recovery evidence |
+| m3b-parallel-kraft-voter-recovery | Three isolated trials of simultaneous two-voter restart after quorum loss; separate from staged recovery |
 
 The current V3 baseline expects at least the 27 workflows from #137,
 including the normal Go vet/race/build and vulnerability checks. This is
