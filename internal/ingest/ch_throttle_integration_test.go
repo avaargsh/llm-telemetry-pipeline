@@ -58,12 +58,13 @@ func TestRealClickHouseThrottleAndCatchUp(t *testing.T){
  if broker==""||endpoint==""{t.Fatal("broker and ClickHouse endpoints required")}
  const topic="m3e.throttle.v1"
  group:=fmt.Sprintf("m3e-throttle-%d",time.Now().UnixNano())
+ startedAt:=time.Now().UTC()
  ctx,cancel:=context.WithTimeout(context.Background(),120*time.Second)
  defer cancel()
  producer:=&kafka.Writer{Addr:kafka.TCP(broker),Topic:topic,RequiredAcks:kafka.RequireAll,
   Async:false,AllowAutoTopicCreation:false}
  for i:=0;i<32;i++{
-  e,err:=event.SyntheticUsageEvent(group,i,time.Date(2026,11,16,11,0,0,0,time.UTC))
+  e,err:=event.SyntheticUsageEvent(group,i,startedAt)
   if err!=nil{t.Fatal(err)}
   payload,err:=json.Marshal(e);if err!=nil{t.Fatal(err)}
   if err:=producer.WriteMessages(ctx,kafka.Message{Key:[]byte(e.EventID),Value:payload});err!=nil{t.Fatal(err)}

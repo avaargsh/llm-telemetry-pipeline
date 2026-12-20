@@ -36,7 +36,7 @@ func TestAnalyticsReplayDeduplicatesAndConflictingHashIsQuarantined(t *testing.T
     endpoint:=os.Getenv("TEST_CLICKHOUSE_HTTP")
     if endpoint==""{t.Skip("TEST_CLICKHOUSE_HTTP not set")}
     seed:=fmt.Sprintf("analytics-%d",time.Now().UnixNano())
-    e,err:=event.SyntheticUsageEvent(seed,0,time.Date(2026,11,16,11,0,0,0,time.UTC))
+    e,err:=event.SyntheticUsageEvent(seed,0,time.Now().UTC())
     if err!=nil{t.Fatal(err)}
     w:=&HTTPWriter{Endpoint:endpoint,Database:"telemetry",User:"telemetry",Password:"localdev-only"}
     for i:=0;i<2;i++{if err:=w.Insert(context.Background(),[]event.UsageEvent{e});err!=nil{t.Fatal(err)}}
@@ -67,14 +67,14 @@ func TestAnalyticsReplayDeduplicatesAndConflictingHashIsQuarantined(t *testing.T
 func TestAnalyticsRejectsLegacyRowMissingPayloadHash(t *testing.T){
     if os.Getenv("TEST_CLICKHOUSE_HTTP")==""{t.Skip("TEST_CLICKHOUSE_HTTP not set")}
     e,err:=event.SyntheticUsageEvent("legacy-"+strconv.FormatInt(time.Now().UnixNano(),10),1,
-        time.Date(2026,11,16,11,0,0,0,time.UTC))
+        time.Now().UTC())
     if err!=nil{t.Fatal(err)}
     // Legacy writer omitted payload_hash; ClickHouse FixedString defaults to
     // an all-zero padded value. This row must not appear in dedup analytics.
     statement:=fmt.Sprintf(`INSERT INTO inference_events_raw
     (event_id,event_time,tenant_id,project_id,request_id,model,prompt_tokens,completion_tokens,latency_ms,status)
-    VALUES (toUUID('%s'),toDateTime64('2026-11-16 11:00:00',3,'UTC'),
-    'tenant_legacy','project_legacy','legacy_req','Qwen3-32B',123,45,100,'success')`,e.EventID)
+    VALUES (toUUID('%s'),fromUnixTimestamp64Milli(%d),
+    'tenant_legacy','project_legacy','legacy_req','Qwen3-32B',123,45,100,'success')`,e.EventID,e.Timestamp.UnixMilli())
     runClickHouseSQL(t,statement)
     selector:=fmt.Sprintf("event_id=toUUID('%s')",e.EventID)
     if got:=runClickHouseSQL(t,"SELECT count() FROM inference_events_dedup_v1 WHERE "+selector+" FORMAT TabSeparatedRaw");got!="0"{

@@ -72,13 +72,14 @@ func TestClickHouseOutageMidStreamKeepsCommittedPrefixAndReplays(t *testing.T){
  if broker==""||endpoint==""{t.Fatal("Kafka and ClickHouse endpoints required")}
  const topic="m3d.ch.outage.v1"
  group:=fmt.Sprintf("m3d-outage-%d",time.Now().UnixNano())
+ startedAt:=time.Now().UTC()
  ctx,cancel:=context.WithTimeout(context.Background(),150*time.Second)
  defer cancel()
  ack:=make([]event.UsageEvent,24)
  writer:=&kafka.Writer{Addr:kafka.TCP(broker),Topic:topic,RequiredAcks:kafka.RequireAll,
   Balancer:&kafka.Hash{},Async:false,AllowAutoTopicCreation:false}
  for i:=range ack{
-  e,err:=event.SyntheticUsageEvent(group,i,time.Date(2026,11,16,11,0,0,0,time.UTC))
+  e,err:=event.SyntheticUsageEvent(group,i,startedAt)
   if err!=nil{t.Fatal(err)}
   raw,err:=json.Marshal(e);if err!=nil{t.Fatal(err)}
   if err:=writer.WriteMessages(ctx,kafka.Message{Key:[]byte(e.EventID),Value:raw});err!=nil{t.Fatal(err)}

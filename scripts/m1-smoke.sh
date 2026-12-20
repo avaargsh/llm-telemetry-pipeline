@@ -49,7 +49,7 @@ done
 
 go run ./cmd/ingest-worker --batch-size "$batch_size" > /tmp/llm-telemetry-worker.log 2>&1 &
 worker_pid=$!
-go run ./cmd/event-generator --count "$count" --seed "$seed" --start '2026-11-16T11:00:00Z' | go run ./cmd/event-producer --batch-size "$batch_size"
+go run ./cmd/event-generator --count "$count" --seed "$seed" --start "$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:00Z)" | go run ./cmd/event-producer --batch-size "$batch_size"
 
 for attempt in $(seq 1 90); do
   read -r raw_rows unique_events < <(clickhouse 'SELECT count(), uniqExact(event_id) FROM inference_events_raw FORMAT TabSeparatedRaw' | tr '\t' ' ')

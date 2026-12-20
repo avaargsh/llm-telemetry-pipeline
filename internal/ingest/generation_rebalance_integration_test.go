@@ -53,9 +53,9 @@ func waitM3B(t *testing.T,ctx context.Context,events <-chan string,workerResults
     case <-ctx.Done():t.Fatalf("timeout waiting for %s: %v",description,ctx.Err());return ""
     }
 }
-func testEventForRebalance(t *testing.T,seed string,index int)event.UsageEvent{
+func testEventForRebalance(t *testing.T,seed string,index int,startedAt time.Time)event.UsageEvent{
     t.Helper()
-    e,err:=event.SyntheticUsageEvent(seed,index,time.Date(2026,11,16,11,0,0,0,time.UTC))
+    e,err:=event.SyntheticUsageEvent(seed,index,startedAt)
     if err!=nil{t.Fatal(err)}
     return e
 }
@@ -67,9 +67,10 @@ func TestRealRebalanceRejectsStaleCommitsAndReplays(t *testing.T){
     ctx,stop:=context.WithTimeout(context.Background(),110*time.Second)
     defer stop()
     seed:=fmt.Sprintf("m3b-%d",time.Now().UnixNano())
+    startedAt:=time.Now().UTC()
     events:=[]event.UsageEvent{
-        testEventForRebalance(t,seed,0),
-        testEventForRebalance(t,seed,1),
+        testEventForRebalance(t,seed,0,startedAt),
+        testEventForRebalance(t,seed,1,startedAt),
     }
     // Publish one event per explicit partition. The group starts with only
     // worker A; both partitions are assigned to it, and both INSERTs block

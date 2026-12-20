@@ -36,7 +36,7 @@ group="m2-dlq-${GITHUB_RUN_ID:-local}"
 /tmp/m2-dlq-consumer --group "$group" --batch-size 10 --fetch-wait 500ms > /tmp/m2-dlq-worker.log 2>&1 &
 worker_pid=$!
 
-/tmp/m2-dlq-generator --count 1 --seed "$group" --start 2026-11-16T11:00:00Z | /tmp/m2-dlq-producer
+/tmp/m2-dlq-generator --count 1 --seed "$group" --start "$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:00Z)" | /tmp/m2-dlq-producer
 printf '{definitely-not-json}\n' | "${compose[@]}" exec -T kafka /opt/kafka/bin/kafka-console-producer.sh \
   --bootstrap-server kafka:19092 --topic usage.critical.v1
 
