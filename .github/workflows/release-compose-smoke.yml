@@ -1,0 +1,45 @@
+name: release-compose-smoke
+on:
+  pull_request:
+    paths:
+      - "docs/release-acceptance.md"
+      - ".github/workflows/release-compose-smoke.yml"
+      - "deployments/Dockerfile.*"
+      - "deployments/docker-compose.yml"
+      - "deployments/docker-compose-genai-observation-worker.yml"
+      - "deployments/docker-compose-release-smoke.yml"
+      - "migrations/**"
+      - "scripts/release-compose-smoke.sh"
+      - "scripts/m6_scheduled_reconcile.py"
+      - "cmd/genai-observation-receiver/**"
+      - "cmd/genai-observation-worker/**"
+      - "cmd/lag-exporter/**"
+      - "cmd/reconciler/**"
+      - "internal/genaiobs/**"
+      - "internal/ledger/**"
+      - "internal/lagmonitor/**"
+      - "internal/lagrisk/**"
+      - "internal/reconcile/**"
+      - "go.mod"
+      - "go.sum"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  isolated-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact tested HEAD
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Exercise all four release images in one isolated Compose project
+        run: bash scripts/release-compose-smoke.sh

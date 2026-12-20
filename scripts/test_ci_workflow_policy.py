@@ -96,6 +96,7 @@ class ReleaseAcceptanceTriggerTests(unittest.TestCase):
             'm11-collector-fault.yml',
             'm3b-ha-recovery-repeat.yml',
             'm3b-parallel-kraft-voter-recovery.yml',
+            'release-compose-smoke.yml',
         ):
             with self.subTest(workflow=name):
                 source = (root / name).read_text(encoding='utf-8')

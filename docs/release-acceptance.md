@@ -31,7 +31,7 @@ the new candidate.
 
 ## Full regression scope
 
-Use the normal exact-head workflow set plus the six release-review
+Use the normal exact-head workflow set plus the seven release-review
 path-filtered checks:
 
 | Workflow | Purpose |
@@ -42,6 +42,7 @@ path-filtered checks:
 | m11-real-collector-receiver-fault-injection | Real Collector/receiver reliability |
 | m3b-kraft-recovery-repeated-evidence | Repeated KRaft recovery evidence |
 | m3b-parallel-kraft-voter-recovery | Three isolated trials of simultaneous two-voter restart after quorum loss; separate from staged recovery |
+| release-compose-smoke | Four release images on one disposable Compose network; live lag, durable worker-to-receiver delivery, read-only reconciliation |
 
 The current V3 baseline expects at least the 27 workflows from #137,
 including the normal Go vet/race/build and vulnerability checks. This is

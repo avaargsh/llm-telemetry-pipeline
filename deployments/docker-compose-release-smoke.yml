@@ -1,0 +1,57 @@
+# Disposable release acceptance only. Use scripts/release-compose-smoke.sh.
+x-receiver: &receiver
+  build:
+    context: ..
+    dockerfile: deployments/Dockerfile.genai-observation-receiver
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  volumes:
+    - "${RELEASE_SMOKE_TLS_DIR:?set by smoke runner}/tls.crt:/run/fixtures/tls.crt:ro"
+    - "${RELEASE_SMOKE_TLS_DIR:?set by smoke runner}/tls.key:/run/fixtures/tls.key:ro"
+    - "${RELEASE_SMOKE_TLS_DIR:?set by smoke runner}/credentials.json:/run/fixtures/credentials.json:ro"
+x-receiver-env: &receiver-env
+  GENAI_OBSERVATION_CREDENTIALS_FILE: /run/fixtures/credentials.json
+  GENAI_OBSERVATION_TLS_CERT_FILE: /run/fixtures/tls.crt
+  GENAI_OBSERVATION_TLS_KEY_FILE: /run/fixtures/tls.key
+services:
+  observation-ingress:
+    <<: *receiver
+    environment:
+      <<: *receiver-env
+      GENAI_OBSERVATION_DATABASE_URL: "${RELEASE_SMOKE_INGRESS_DSN:?set by smoke runner}"
+    ports: ["127.0.0.1::4318"]
+  observation-sink:
+    <<: *receiver
+    environment:
+      <<: *receiver-env
+      GENAI_OBSERVATION_DATABASE_URL: "${RELEASE_SMOKE_SINK_DSN:?set by smoke runner}"
+  genai-observation-worker:
+    environment:
+      SSL_CERT_FILE: /run/fixtures/tls.crt
+    volumes:
+      - "${RELEASE_SMOKE_TLS_DIR:?set by smoke runner}/tls.crt:/run/fixtures/tls.crt:ro"
+    restart: "no"
+  lag-exporter:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.lag-exporter
+    command: ["--brokers=kafka:19092", "--group=release-compose", "--topic=release.compose.smoke", "--listen=:9108", "--interval=2s", "--max-partitions=1"]
+    ports: ["127.0.0.1::9108"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  reconcile-smoke:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile.m6-scheduled
+    environment:
+      POSTGRES_DSN: "${RELEASE_SMOKE_RECONCILE_DSN:?set by smoke runner}"
+      CLICKHOUSE_HTTP: http://clickhouse:8123
+      CLICKHOUSE_USER: release_read
+      CLICKHOUSE_PASSWORD: "${RELEASE_SMOKE_DB_PASSWORD:?set by smoke runner}"
+      GITHUB_SHA: "${RELEASE_SMOKE_HEAD:?set by smoke runner}"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
