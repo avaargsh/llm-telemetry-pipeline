@@ -33,11 +33,23 @@ func run(args []string, out io.Writer) error {
 	pricePath := flags.String("prices","","JSON price snapshot")
 	bindingsPath := flags.String("price-bindings","","JSON expected version-to-fingerprint bindings")
 	verifyRegistry := flags.Bool("verify-price-registry",false,"verify historical price bindings against the scoped registry")
+	publishedCatalog := flags.Bool("published-catalog",false,"estimate from the published catalog and scoped ledger")
 	schedule := flags.String("schedule","","JSON historical price period array")
 	from := flags.String("from","","historical window start RFC3339")
 	to := flags.String("to","","historical window end RFC3339")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return errors.New("usage: usage-cost-estimate --usage usage.json --prices prices.json [--price-bindings bindings.json] OR --schedule schedule.json --from RFC3339 --to RFC3339 [--price-bindings bindings.json] [--verify-price-registry]")
+		return errors.New("usage: usage-cost-estimate --usage usage.json --prices prices.json [--price-bindings bindings.json] OR --schedule schedule.json --from RFC3339 --to RFC3339 [--price-bindings bindings.json] [--verify-price-registry] OR --published-catalog --from RFC3339 --to RFC3339")
+	}
+	if *publishedCatalog {
+		conflict := false
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "usage", "prices", "schedule", "price-bindings", "verify-price-registry":
+				conflict = true
+			}
+		})
+		if conflict { return errors.New("published catalog mode cannot be combined with caller-supplied price or usage options") }
+		return runPublishedCatalog(*from,*to,out)
 	}
 	var bindings priceBindings
 	var bindingErr error
@@ -73,10 +85,15 @@ func run(args []string, out io.Writer) error {
 }
 
 func readJSON(path string, target any) error {
+	// Inspect the path before opening it: opening a FIFO can wait for a writer.
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("expected regular input file")
+	}
 	f,err := os.Open(path)
 	if err != nil { return err }
 	defer f.Close()
-	info,err := f.Stat()
+	info,err = f.Stat()
 	if err != nil || !info.Mode().IsRegular() { return errors.New("expected regular input file") }
 	data,err := io.ReadAll(io.LimitReader(f,maxInputBytes+1))
 	if err != nil || len(data) > maxInputBytes { return errors.New("input unreadable or too large") }

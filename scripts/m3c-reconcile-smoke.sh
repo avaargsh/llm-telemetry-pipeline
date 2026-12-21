@@ -10,13 +10,16 @@ for n in $(seq 1 90);do
   if (( n==90 ));then echo 'PostgreSQL/ClickHouse not ready' >&2;exit 1;fi
   sleep 2
 done
+# Use one fresh window for fixture insertion and the independent CLI check.
+export TEST_RECONCILE_FIXTURE_START="$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:00Z)"
+fixture_end="$(date -u -d "$TEST_RECONCILE_FIXTURE_START 1 minute" +%Y-%m-%dT%H:%M:%SZ)"
 go test -count=1 -v ./internal/reconcile -run '^TestRealDatabasesReconcileAllStatuses$'
 go build -o /tmp/llm-m3c-reconciler ./cmd/reconciler
 set +e
 POSTGRES_DSN="$TEST_POSTGRES_DSN" CLICKHOUSE_HTTP="$TEST_CLICKHOUSE_HTTP" \
  CLICKHOUSE_USER=telemetry CLICKHOUSE_PASSWORD=localdev-only \
-  /tmp/llm-m3c-reconciler --start '2026-11-16T11:00:00Z' \
-    --end '2026-11-16T11:01:00Z' --grace 3m --max-records 100 > /tmp/m3c-report.json
+  /tmp/llm-m3c-reconciler --start "$TEST_RECONCILE_FIXTURE_START" \
+    --end "$fixture_end" --grace 3m --max-records 100 > /tmp/m3c-report.json
 result_code=$?
 set -e
 if (( result_code!=2 ));then

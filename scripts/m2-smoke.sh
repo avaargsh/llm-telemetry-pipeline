@@ -40,10 +40,12 @@ go build -o /tmp/m2-ledger ./cmd/usage-ledger-ingest
 go build -o /tmp/m2-consumer ./cmd/ingest-worker
 go build -o /tmp/m2-relay ./cmd/outbox-relay
 
+# Reuse the exact same recent event time for original generation and replay.
+fixture_start="$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:00Z)"
 # PostgreSQL is the durable source; Kafka is intentionally unavailable.
 "${compose[@]}" stop kafka
 /tmp/m2-generator --count 100 --seed "m2-${GITHUB_RUN_ID:-local}" \
-    --start 2026-11-16T11:00:00Z | /tmp/m2-ledger
+    --start "$fixture_start" | /tmp/m2-ledger
 ledger_before=$(postgres_count 'SELECT count(*) FROM usage_ledger')
 outbox_before=$(postgres_count 'SELECT count(*) FROM event_outbox WHERE published_at IS NULL')
 echo "Kafka offline: ledger=$ledger_before pending_outbox=$outbox_before"
@@ -71,7 +73,7 @@ done
 
 # Replay of the exact immutable event IDs must not create another charge.
 /tmp/m2-generator --count 100 --seed "m2-${GITHUB_RUN_ID:-local}" \
-    --start 2026-11-16T11:00:00Z | /tmp/m2-ledger
+    --start "$fixture_start" | /tmp/m2-ledger
 ledger_after=$(postgres_count 'SELECT count(*) FROM usage_ledger')
 outbox_after=$(postgres_count 'SELECT count(*) FROM event_outbox')
 if [[ "$ledger_after" != 100 || "$outbox_after" != 100 ]];then

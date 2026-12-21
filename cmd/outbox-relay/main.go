@@ -35,13 +35,14 @@ func validateRelayTuning(limit int, batchTimeout time.Duration) error {
     return nil
 }
 func main(){
-    dsn:=flag.String("dsn","postgres://telemetry:localdev-only@localhost:15432/telemetry?sslmode=disable","PostgreSQL DSN (local dev)")
+    dsn:=flag.String("dsn",defaultPostgresDSN(),"PostgreSQL DSN (or POSTGRES_DSN)")
     brokers:=flag.String("brokers","localhost:29092","comma-separated Kafka brokers")
     worker:=flag.String("worker","relay-local-1","stable lease owner ID; must be unique among active relay instances")
     poll:=flag.Duration("poll",300*time.Millisecond,"idle/retry polling interval")
     claimLimit:=flag.Int("claim-limit",5,"maximum outbox rows leased per run, 1..500")
     batchTimeout:=flag.Duration("kafka-batch-timeout",100*time.Millisecond,"Kafka synchronous publisher batch timeout; 1ms..1s")
     flag.Parse()
+    if strings.TrimSpace(*dsn)==""{log.Fatal("POSTGRES_DSN or --dsn is required")}
     if *worker==""||*poll<=0{log.Fatal("invalid worker or poll interval")}
     if err:=validateRelayTuning(*claimLimit,*batchTimeout);err!=nil{log.Fatal(err)}
     ctx,stop:=signal.NotifyContext(context.Background(),syscall.SIGINT,syscall.SIGTERM);defer stop()

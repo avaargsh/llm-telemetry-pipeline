@@ -2,6 +2,7 @@ name: m3b-kraft-recovery-repeated-evidence
 on:
   pull_request:
     paths:
+      - "docs/release-acceptance.md"
       - ".github/workflows/m3b-ha-recovery-repeat.yml"
       - "internal/kafkaha/**"
       - "scripts/m3b-ha-smoke.sh"

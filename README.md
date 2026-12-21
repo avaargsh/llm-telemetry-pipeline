@@ -8,6 +8,8 @@
 
 Go + Kafka (KRaft) + ClickHouse + PostgreSQL for reliable multi-tenant LLM inference usage telemetry.
 
+[Architecture](ARCHITECTURE.md) · [Convergence baseline](BASELINE.md) · [Merge acceptance](ACCEPTANCE.md)
+
 ## Architecture and authority
 
 ```text
@@ -20,11 +22,11 @@ LLM usage.finalized event ────┤
                                  ClickHouse inference_events_raw (analysis only)
 ```
 
-The ledger transaction is the **only accepted billing record**. Kafka events and ClickHouse rows may be duplicated by replay; never bill using an unqualified sum over the ClickHouse raw table.
+The ledger transaction is the **authoritative accepted token-usage record**, not an invoice. Kafka events and ClickHouse rows may be duplicated by replay; never calculate authoritative usage or cost from an unqualified sum over the ClickHouse raw table.
 
 ## Quick start (local demonstration)
 
-To generate ten deterministic, synthetic usage events without starting any services, use Go 1.27.4 or later and run:
+To generate ten deterministic, synthetic usage events without starting any services, use Go 1.27.5 or later and run:
 
 ```bash
 make sample > sample.ndjson
@@ -32,7 +34,7 @@ make sample > sample.ndjson
 
 The output is newline-delimited JSON, one event per line. This checks event generation only; nothing is written to the ledger or published to Kafka.
 
-Requirements: Go 1.27.4 or later, Docker Engine with Compose. CI and Docker build stages validate the selected Go patch version; this is not a deployed production upgrade.
+Requirements: Go 1.27.5 or later, Docker Engine with Compose. CI and Docker build stages validate the selected Go patch version; this is not a deployed production upgrade.
 
 ```bash
 go mod download
@@ -54,7 +56,7 @@ To run the existing direct-to-Kafka M1 smoke path, use `make publish` in termina
 
 ## Usage query quickstart (M12)
 
-Run a self-contained demo using Go 1.27.4+, Docker Compose, Bash, curl,
+Run a self-contained demo using Go 1.27.5+, Docker Compose, Bash, curl,
 Python 3, OpenSSL and Make. It uses local PostgreSQL port 15432 and HTTP
 port 18086 by default.
 
@@ -77,6 +79,22 @@ and removes its own project/volumes on exit; it does not start Kafka or
 ClickHouse. Never point it at production data. See
 [M12 usage query contract and deployment](docs/m12-usage-summary.md) for
 manual operation, migrations and credential configuration.
+
+## Published historical cost (M13.10–M13.11 integration candidate)
+
+The project-scoped query runtime supports a default-disabled cost endpoint
+when launched with `--enable-published-cost`. It reuses the restricted
+usage-reader identity and the immutable published tariff catalog. See
+[M12 deployment and opt-in contract](docs/m12-usage-summary.md) and
+[tariff catalog](docs/m13-tariff-catalog.md).
+
+The governed consumer checks project scope, contiguous publication evidence,
+bounded JSON and exact decimal totals; it has no independent billing authority.
+An unavailable or revoked query is not a zero-cost result. ACP and Grafana
+cost integration are not deployed. This candidate requires exact-head
+consumer/runtime PostgreSQL acceptance, full combined CI and the
+[master governance gate](https://github.com/avaargsh/llm-telemetry-pipeline/issues/133).
+No production release or invoice guarantee is implied.
 
 ## Grafana dashboards quickstart (M14)
 

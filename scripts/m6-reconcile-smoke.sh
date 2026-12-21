@@ -38,15 +38,18 @@ export CLICKHOUSE_HTTP="$TEST_CLICKHOUSE_HTTP"
 export CLICKHOUSE_USER='telemetry'
 export CLICKHOUSE_PASSWORD='localdev-only'
 
+export TEST_RECONCILE_FIXTURE_START="$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:00Z)"
+fixture_as_of="$(date -u -d "$TEST_RECONCILE_FIXTURE_START 16 minutes" +%Y-%m-%dT%H:%M:%SZ)"
+empty_as_of="$(date -u -d "$TEST_RECONCILE_FIXTURE_START 17 minutes" +%Y-%m-%dT%H:%M:%SZ)"
 go test -count=1 -timeout 100s -v ./internal/reconcile -run '^TestRealDatabasesReconcileAllStatuses$'
 go build -o "$tmp/reconciler" ./cmd/reconciler
 
-# At as-of 11:16 and 15-minute observation lag, [11:00, 11:01) includes
-# real fixture records. It must detect the 8 categories and exit 2 (FAIL).
+# After the 15-minute observation lag, the one-minute window includes
+# the real fixture records. It must detect the 8 categories and exit 2 (FAIL).
 mkdir -p artifacts
 set +e
 python3 scripts/m6_scheduled_reconcile.py \
-  --as-of '2026-11-16T11:16:00Z' \
+  --as-of "$fixture_as_of" \
   --window-minutes 1 --lag-minutes 15 --max-records 100 \
   --reconciler-bin "$tmp/reconciler" --output artifacts/m6-scheduled-fail.json \
   >"$tmp/reconcile-fail-summary.json"
@@ -60,7 +63,7 @@ fi
 # A different bounded minute interval has no data. A real empty window should
 # yield PASS, not silently reusing the previous result or scanning all time.
 python3 scripts/m6_scheduled_reconcile.py \
-  --as-of '2026-11-16T11:17:00Z' \
+  --as-of "$empty_as_of" \
   --window-minutes 1 --lag-minutes 15 --max-records 100 \
   --reconciler-bin "$tmp/reconciler" --output artifacts/m6-scheduled-empty.json \
   >"$tmp/reconcile-empty-summary.json"

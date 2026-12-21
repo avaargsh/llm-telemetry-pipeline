@@ -109,10 +109,11 @@ func TestKafkaCrashWindowsPreserveLogicalUsage(t *testing.T){
     goodSink:=&clickhouse.HTTPWriter{
         Endpoint:chURL,Database:"telemetry",User:"telemetry",Password:"localdev-only",
     }
+    startedAt:=time.Now().UTC()
     for caseIndex,scenario:=range []string{"offset_commit_failed","clickhouse_ack_lost"}{
         t.Run(scenario,func(t *testing.T){
             e,err:=event.SyntheticUsageEvent(fmt.Sprintf("%s-%d",group,caseIndex),1,
-                time.Date(2026,11,16,11,0,0,0,time.UTC))
+                startedAt)
             if err!=nil{t.Fatal(err)}
             payload,err:=json.Marshal(e)
             if err!=nil{t.Fatal(err)}

@@ -27,6 +27,7 @@ func run() error {
 	listen := flag.String("listen", "127.0.0.1:8086", "HTTP address; non-loopback requires TLS")
 	cert := flag.String("tls-cert", "", "TLS certificate")
 	key := flag.String("tls-key", "", "TLS private key")
+	enablePublishedCost := flag.Bool("enable-published-cost", false, "enable read-only published catalog cost queries")
 	flag.Parse()
 	host, _, err := net.SplitHostPort(*listen)
 	if err != nil { return errors.New("invalid listen address") }
@@ -55,6 +56,11 @@ func run() error {
 	if err != nil { return errors.New("query database scope readiness failed") }
 	h, err := ingestapi.NewUsageQueryHandler(reader, []ingestapi.Credential{credential})
 	if err != nil { return err }
+	if *enablePublishedCost {
+		cost, err := ingestapi.NewPublishedCostQueryHandler(reader, credential)
+		if err != nil { return err }
+		h = withPublishedCostRoute(h, cost)
+	}
 	server := &http.Server{Addr: *listen, Handler: h, ReadHeaderTimeout: 5*time.Second,
 		ReadTimeout: 10*time.Second, WriteTimeout: 10*time.Second, IdleTimeout: 30*time.Second, MaxHeaderBytes: 8<<10}
 	go func() {

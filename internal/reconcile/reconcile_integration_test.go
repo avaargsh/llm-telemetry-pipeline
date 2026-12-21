@@ -27,7 +27,18 @@ func TestRealDatabasesReconcileAllStatuses(t *testing.T){
     defer db.Close()
     ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second);defer cancel()
     if err:=db.PingContext(ctx);err!=nil{t.Fatal(err)}
-    start:=time.Date(2026,11,16,11,0,0,0,time.UTC)
+    // Raw rows expire by event time. Keep this synthetic window recent and
+    // let the CLI smoke scripts use the exact same minute as the Go fixture.
+    now := time.Now().UTC()
+    start := now.Add(-20 * time.Minute).Truncate(time.Minute)
+    if value := os.Getenv("TEST_RECONCILE_FIXTURE_START"); value != "" {
+        configured, err := time.Parse(time.RFC3339, value)
+        if err != nil || !configured.Equal(configured.Truncate(time.Minute)) ||
+            configured.Before(now.Add(-24*time.Hour)) || configured.Add(time.Minute).After(now) {
+            t.Fatalf("TEST_RECONCILE_FIXTURE_START must be a recent, closed RFC3339 minute: %q", value)
+        }
+        start = configured.UTC()
+    }
     seed:=fmt.Sprintf("m3c-ci-%d",time.Now().UnixNano())
     var events []event.UsageEvent
     for i:=0;i<8;i++{
@@ -39,7 +50,6 @@ func TestRealDatabasesReconcileAllStatuses(t *testing.T){
     for i:=0;i<7;i++{
         if _,err:=led.Record(ctx,events[i]);err!=nil{t.Fatal(err)}
     }
-    now:=time.Now().UTC()
     for _,i:=range []int{0,1,2,3,6}{
         if _,err:=db.ExecContext(ctx,`UPDATE event_outbox SET published_at=$2 WHERE event_id=$1::uuid`,
             events[i].EventID,now.Add(-10*time.Minute));err!=nil{t.Fatal(err)}

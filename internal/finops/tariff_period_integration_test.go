@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/avaargsh/llm-telemetry-pipeline/internal/event"
 	"github.com/avaargsh/llm-telemetry-pipeline/internal/ledger"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -18,6 +19,7 @@ import (
 
 func TestPriceEffectivePeriodsRealLogin(t *testing.T) {
 	admin := tariffCatalogAdminDB(t)
+	cliBin := buildPublishedCatalogCLI(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 
@@ -56,6 +58,10 @@ func TestPriceEffectivePeriodsRealLogin(t *testing.T) {
 		table := PriceTable{
 			Version: version, Currency: "USD",
 			Rates: []ModelRate{{Model: "model-a", InputPerMillion: "1", OutputPerMillion: "2"}},
+		}
+		if version == "v2" {
+			table.Rates[0].InputPerMillion = "3"
+			table.Rates[0].OutputPerMillion = "4"
 		}
 		payload, err := CanonicalTariffPayload(table)
 		if err != nil {
@@ -194,6 +200,84 @@ VALUES ($1,$2,'v3',$3,$4,$5,'wrong isolation')`,
 	if periods[0].PublishedBy == "" || periods[0].Reason != "initial tariff" || periods[0].SourceReference != "change-001" {
 		t.Fatalf("publication evidence missing: %+v", periods[0])
 	}
+	// A boundary event belongs to the second half-open publication only.
+	t.Cleanup(func() {
+		c, stop := context.WithTimeout(context.Background(), 15*time.Second)
+		defer stop()
+		for _, q := range []string{
+			"DELETE FROM public.event_outbox WHERE event_id IN (SELECT event_id FROM public.usage_ledger WHERE tenant_id=$1)",
+			"DELETE FROM public.usage_ledger WHERE tenant_id=$1",
+		} {
+			if _, err := admin.ExecContext(c, q, tenant); err != nil {
+				t.Errorf("catalog usage fixture cleanup: %v", err)
+			}
+		}
+	})
+	e, err := event.SyntheticUsageEvent(tenant, 0, mid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.TenantID, e.ProjectID, e.Timestamp = tenant, project, mid
+	e.Model, e.PromptTokens, e.CompletionTokens = "model-a", 10, 3
+	if err := e.Seal(); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := (&ledger.Store{DB: admin}).Record(ctx, e); err != nil || result != ledger.Created {
+		t.Fatalf("record usage: %v %v", result, err)
+	}
+	snapshot, err := reader.CatalogUsageSnapshot(ctx, tenant, project, start, end)
+	if err != nil || len(snapshot) != 2 {
+		t.Fatalf("catalog snapshot: %+v %v", snapshot, err)
+	}
+	if snapshot[0].Publication.PublicationID != first.PublicationID ||
+		snapshot[1].Publication.PublicationID != second.PublicationID ||
+		snapshot[0].Usage.Models == nil || len(snapshot[0].Usage.Models) != 0 ||
+		len(snapshot[1].Usage.Models) != 1 || snapshot[1].Usage.Models[0].PromptTokens != "10" ||
+		snapshot[1].Payload.Fingerprint != second.PriceFingerprint ||
+		snapshot[1].Payload.Version != "v2" || len(snapshot[1].Payload.RatesJSON) == 0 {
+		t.Fatalf("unexpected catalog usage: %+v", snapshot)
+	}
+	// Verify the cost consumer with real published prices and scoped usage.
+	// The exact-boundary event belongs exclusively to v2 (3/4 USD per million).
+	cost, err := EstimatePublishedCatalog(ctx, reader, tenant, project, start, end)
+	if err != nil || len(cost.Windows) != 2 || cost.Currency != "USD" ||
+		!cost.From.Equal(start) || !cost.To.Equal(end) || cost.TotalCost != "0.000042000000" {
+		t.Fatalf("published catalog cost: %+v %v", cost, err)
+	}
+	if cost.Windows[0].PublicationID != first.PublicationID ||
+		cost.Windows[0].Estimate.PriceVersion != "v1" ||
+		cost.Windows[0].Estimate.PriceFingerprint != first.PriceFingerprint ||
+		cost.Windows[0].Estimate.TotalCost != "0.000000000000" ||
+		cost.Windows[0].Estimate.Models == nil || len(cost.Windows[0].Estimate.Models) != 0 ||
+		!cost.Windows[0].From.Equal(start) || !cost.Windows[0].To.Equal(mid) ||
+		cost.Windows[1].PublicationID != second.PublicationID ||
+		cost.Windows[1].Estimate.PriceVersion != "v2" ||
+		cost.Windows[1].Estimate.PriceFingerprint != second.PriceFingerprint ||
+		cost.Windows[1].Estimate.TotalCost != "0.000042000000" ||
+		!cost.Windows[1].From.Equal(mid) || !cost.Windows[1].To.Equal(end) {
+		t.Fatal("published cost lost exact period or tariff evidence")
+	}
+	modelCosts := cost.Windows[1].Estimate.Models
+	if len(modelCosts) != 1 || modelCosts[0].Model != "model-a" ||
+		modelCosts[0].InputCost != "0.000030000000" || modelCosts[0].OutputCost != "0.000012000000" ||
+		modelCosts[0].TotalCost != "0.000042000000" {
+		t.Fatal("incorrect boundary event cost")
+	}
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, project, start, end, &cost, "")
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, project, start, end.Add(time.Hour), nil, ledger.ErrCatalogCoverage.Error())
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, "project-b", start, mid, nil, "query database scope readiness failed")
+	if got, err := EstimatePublishedCatalog(ctx, reader, tenant, project, start, end.Add(time.Hour)); !errors.Is(err, ledger.ErrCatalogCoverage) || got.Windows != nil || got.TotalCost != "" {
+		t.Fatal("published cost accepted incomplete coverage")
+	}
+	if got, err := EstimatePublishedCatalog(ctx, reader, tenant, "project-b", start, mid); !errors.Is(err, ledger.ErrUsageQueryScope) || got.Windows != nil || got.TotalCost != "" {
+		t.Fatal("published cost accepted a different project")
+	}
+	if got, err := reader.CatalogUsageSnapshot(ctx, tenant, project, start, end.Add(time.Hour)); got != nil || !errors.Is(err, ledger.ErrCatalogCoverage) {
+		t.Fatalf("gap must reject complete snapshot: %+v %v", got, err)
+	}
+	if got, err := reader.CatalogUsageSnapshot(ctx, tenant, "project-b", start, mid); got != nil || !errors.Is(err, ledger.ErrUsageQueryScope) {
+		t.Fatalf("wrong scope: %+v %v", got, err)
+	}
 	var directCount int
 	if err := readerDB.QueryRowContext(ctx, "SELECT count(*) FROM public.price_tariff_effective_periods").Scan(&directCount); err == nil {
 		t.Fatal("runtime login unexpectedly read base period table")
@@ -228,4 +312,15 @@ VALUES ($1,$2,'v3',$3,$4,$5,'wrong isolation')`,
 	if _, err := reader.PriceEffectivePeriods(ctx, tenant, project, start, end); !errors.Is(err, ledger.ErrUsageQueryScope) {
 		t.Fatalf("revoked scope read: %v", err)
 	}
+	if got, err := reader.CatalogUsageSnapshot(ctx, tenant, project, start, end); got != nil || !errors.Is(err, ledger.ErrUsageQueryScope) {
+		t.Fatalf("revoked snapshot: %+v %v", got, err)
+	}
+	if got, err := EstimatePublishedCatalog(ctx, reader, tenant, project, start, end); !errors.Is(err, ledger.ErrUsageQueryScope) || got.Windows != nil || got.TotalCost != "" {
+		t.Fatal("published cost accepted revoked scope")
+	}
+	checkPublishedCatalogCLI(t, cliBin, role, password, tenant, project, start, end, nil, "query database scope readiness failed")
+	if cliBin != "" {
+		t.Log("PASS real published catalog CLI: exact JSON, coverage gap, scope and revocation")
+	}
+	t.Log("PASS real PostgreSQL published catalog cost: exact boundary, distinct tariffs, scope and revocation")
 }

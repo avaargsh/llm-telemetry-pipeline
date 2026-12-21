@@ -51,9 +51,8 @@ for _ in $(seq 1 90); do
 done
 [[ "$ready" == 1 ]] || { echo "Prometheus/Grafana readiness timeout" >&2; exit 1; }
 
-curl -fsS -u "$GRAFANA_ADMIN_USER:$GRAFANA_ADMIN_PASSWORD" \
-  http://127.0.0.1:13000/api/dashboards/uid/llm-telemetry-kafka-operator \
-  > "$tmp/dashboard.json"
+source scripts/grafana-dashboard-ready.sh
+fetch_provisioned_dashboard llm-telemetry-kafka-operator "$tmp/dashboard.json"
 
 python3 - "$tmp/dashboard.json" <<'PY'
 import json

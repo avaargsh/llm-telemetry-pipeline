@@ -22,6 +22,7 @@ on:
       - "go.sum"
   pull_request:
     paths:
+      - "docs/release-acceptance.md"
       - ".github/workflows/m11-collector-fault.yml"
       - "deployments/otel-collector-m11.yaml"
       - "deployments/Dockerfile.genai-observation-worker"
